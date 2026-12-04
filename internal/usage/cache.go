@@ -169,6 +169,7 @@ func (c *usageCache) usage(account auth.Account, fetch func() AccountUsage) Acco
 		entry = &cacheEntry{Error: "Usage refresh pending"}
 	}
 	entry.NextAttemptAt = now.Add(interval)
+	entry.CredentialModTime = account.CredentialModTime
 	c.entries[key] = entry
 	flight := &cacheFlight{done: make(chan struct{})}
 	c.inFlight[key] = flight

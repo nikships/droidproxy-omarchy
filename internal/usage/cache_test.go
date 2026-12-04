@@ -499,3 +499,30 @@ func TestReplacedCredentialKeepsBudgetForGoodSamplesAndRateLimits(t *testing.T) 
 		t.Fatalf("calls after token renewal = %d, want 2 (budgets kept)", calls.Load())
 	}
 }
+
+// The reservation written before a fetch carries the credential it was made
+// with, so a restart mid-fetch cannot mistake it for an error from another
+// credential and retry before the budget allows.
+func TestReservationKeepsBudgetAcrossRestart(t *testing.T) {
+	clock := newTestClock()
+	path := filepath.Join(t.TempDir(), "usage-cache.json")
+	account := cacheAccount("claude.json", auth.Claude)
+	account.CredentialModTime = clock.now()
+
+	started, release := make(chan struct{}), make(chan struct{})
+	interrupted := newUsageCache(path, clock.now, noJitter)
+	go interrupted.usage(account, func() AccountUsage {
+		close(started)
+		<-release
+		return cacheSample(account, clock.now())
+	})
+	<-started
+	defer close(release)
+
+	var calls atomic.Int32
+	restarted := newUsageCache(path, clock.now, noJitter)
+	restarted.usage(account, func() AccountUsage { calls.Add(1); return cacheSample(account, clock.now()) })
+	if calls.Load() != 0 {
+		t.Fatalf("calls after restart = %d, want 0 (reservation honored)", calls.Load())
+	}
+}
