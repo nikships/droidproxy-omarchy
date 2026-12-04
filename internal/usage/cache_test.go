@@ -536,13 +536,19 @@ func TestReservationKeepsBudgetAcrossRestart(t *testing.T) {
 
 	started, release := make(chan struct{}), make(chan struct{})
 	interrupted := newUsageCache(path, clock.now, noJitter)
-	go interrupted.usage(account, func() AccountUsage {
-		close(started)
-		<-release
-		return cacheSample(account, clock.now())
-	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		interrupted.usage(account, func() AccountUsage {
+			close(started)
+			<-release
+			return cacheSample(account, clock.now())
+		})
+	}()
 	<-started
-	defer close(release)
+	// The released fetch persists into the temp dir; let it finish before
+	// the dir is removed.
+	defer func() { close(release); <-done }()
 
 	var calls atomic.Int32
 	restarted := newUsageCache(path, clock.now, noJitter)
