@@ -37,9 +37,13 @@ type cacheEntry struct {
 	UpdatedAt         *time.Time    `json:"updatedAt,omitempty"`
 	NextAttemptAt     time.Time     `json:"nextAttemptAt"`
 	RateLimitFailures int           `json:"rateLimitFailures"`
-	ResetCount        int           `json:"resetCount,omitempty"`
-	ResetNextID       string        `json:"resetNextId,omitempty"`
-	ResetNextExpiry   *time.Time    `json:"resetNextExpiry,omitempty"`
+	// CredentialModTime is the credential file write time the sample was
+	// fetched with. An error from an older credential says nothing about
+	// the current one.
+	CredentialModTime time.Time  `json:"credentialModTime,omitzero"`
+	ResetCount        int        `json:"resetCount,omitempty"`
+	ResetNextID       string     `json:"resetNextId,omitempty"`
+	ResetNextExpiry   *time.Time `json:"resetNextExpiry,omitempty"`
 }
 
 func cacheWindows(windows []Window) []cacheWindow {
@@ -143,7 +147,7 @@ func (c *usageCache) usage(account auth.Account, fetch func() AccountUsage) Acco
 		return flight.result
 	}
 	now := c.now()
-	if entry, ok := c.entries[key]; ok && now.Before(entry.NextAttemptAt) {
+	if entry, ok := c.entries[key]; ok && now.Before(entry.NextAttemptAt) && !entry.errorFromOtherCredential(account) {
 		c.mu.Unlock()
 		return entry.toUsage(account)
 	}
@@ -165,6 +169,7 @@ func (c *usageCache) usage(account auth.Account, fetch func() AccountUsage) Acco
 		entry = &cacheEntry{Error: "Usage refresh pending"}
 	}
 	entry.NextAttemptAt = now.Add(interval)
+	entry.CredentialModTime = account.CredentialModTime
 	c.entries[key] = entry
 	flight := &cacheFlight{done: make(chan struct{})}
 	c.inFlight[key] = flight
@@ -220,6 +225,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 		UpdatedAt:         usage.UpdatedAt,
 		NextAttemptAt:     next,
 		RateLimitFailures: failures,
+		CredentialModTime: account.CredentialModTime,
 	}
 	entry.Windows = cacheWindows(usage.Windows)
 	if usage.ResetCredits != nil {
@@ -229,6 +235,15 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 	}
 	c.entries[key] = entry
 	return usage
+}
+
+// errorFromOtherCredential reports whether the cached sample is an error
+// fetched with a credential the account no longer has, such as before a
+// re-login. Such an error is refetched at once instead of waiting out the
+// budget. A rate limit belongs to the account, not the credential, so its
+// backoff stands, and a good sample keeps its budget across token renewals.
+func (e *cacheEntry) errorFromOtherCredential(account auth.Account) bool {
+	return e.Error != "" && e.RateLimitFailures == 0 && !e.CredentialModTime.Equal(account.CredentialModTime)
 }
 
 func (e *cacheEntry) toUsage(account auth.Account) AccountUsage {

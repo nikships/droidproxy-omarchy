@@ -229,17 +229,23 @@ func (m *Manager) parseAccount(path, name string) (Account, bool) {
 		claudeSeatLabel = claude.SeatDisplayLabelFromJSON(email, jsonData)
 	}
 
+	var modTime time.Time
+	if info, err := os.Stat(path); err == nil {
+		modTime = info.ModTime()
+	}
+
 	account := Account{
-		ID:               name,
-		Email:            stringField(jsonData, "email"),
-		Login:            stringField(jsonData, "login"),
-		Type:             serviceType,
-		Expired:          parseExpiry(stringField(jsonData, "expired")),
-		FilePath:         path,
-		Disabled:         boolField(jsonData, "disabled"),
-		OrganizationName: organizationName,
-		ClaudeSeatLabel:  claudeSeatLabel,
-		CanRefresh:       stringField(jsonData, "refresh_token") != "",
+		ID:                name,
+		Email:             stringField(jsonData, "email"),
+		Login:             stringField(jsonData, "login"),
+		Type:              serviceType,
+		Expired:           parseExpiry(stringField(jsonData, "expired")),
+		FilePath:          path,
+		Disabled:          boolField(jsonData, "disabled"),
+		OrganizationName:  organizationName,
+		ClaudeSeatLabel:   claudeSeatLabel,
+		CanRefresh:        stringField(jsonData, "refresh_token") != "",
+		CredentialModTime: modTime,
 	}
 	return account, true
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -283,9 +284,10 @@ func (d *Daemon) usageSignature() string {
 }
 
 // providerUsageSignature fingerprints one provider's usage-relevant account
-// set. Refreshable accounts carry an access-expired mark: IsExpired() is
-// false for them on both sides of an in-place token renewal, so IDs alone
-// would never retrigger a refresh and the expiry error card would stick.
+// set. A re-login or token renewal rewrites the credential file in place
+// under the same ID, so each file-based account also carries its credential
+// write time; IDs alone would never retrigger a refresh and an error card
+// from the old credential would stick.
 func providerUsageSignature(st auth.ServiceType, accounts []auth.Account) string {
 	var ids []string
 	for _, a := range accounts {
@@ -296,8 +298,11 @@ func providerUsageSignature(st auth.ServiceType, accounts []auth.Account) string
 			continue
 		}
 		id := a.ID
-		if st != auth.Meta && a.IsAccessExpired() {
-			id += "#access-expired"
+		if st != auth.Meta {
+			id += "@" + strconv.FormatInt(a.CredentialModTime.UnixNano(), 10)
+			if a.IsAccessExpired() {
+				id += "#access-expired"
+			}
 		}
 		ids = append(ids, id)
 	}
