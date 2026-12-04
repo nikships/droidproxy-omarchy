@@ -478,6 +478,31 @@ func TestErrorFromReplacedCredentialIsRefetchedAtOnce(t *testing.T) {
 	}
 }
 
+// The rate-limit streak resets only on success. An auth error that follows
+// a 429 must still clear on re-login: the cached sample decides, not the
+// streak.
+func TestAuthErrorAfterRateLimitIsRefetchedOnReLogin(t *testing.T) {
+	clock := newTestClock()
+	cache := newUsageCache("", clock.now, noJitter)
+	before := cacheAccount("claude.json", auth.Claude)
+	before.CredentialModTime = clock.now()
+	var calls atomic.Int32
+	cache.usage(before, func() AccountUsage { calls.Add(1); return rateLimitedSample(before, nil) })
+	clock.advance(301 * time.Second)
+	cache.usage(before, func() AccountUsage {
+		calls.Add(1)
+		return failedAccount(before, "Token refresh failed: Token refresh failed")
+	})
+
+	clock.advance(time.Minute)
+	after := before
+	after.CredentialModTime = clock.now()
+	got := cache.usage(after, func() AccountUsage { calls.Add(1); return cacheSample(after, clock.now()) })
+	if calls.Load() != 3 || got.Error != "" {
+		t.Fatalf("after re-login: calls = %d, error = %q; want 3 calls and a fresh sample", calls.Load(), got.Error)
+	}
+}
+
 // Token renewals rewrite the credential file often. A good sample keeps its
 // budget across them, and a rate limit keeps its backoff, so renewals never
 // spend the provider's usage quota.

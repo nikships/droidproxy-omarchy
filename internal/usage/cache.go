@@ -37,6 +37,9 @@ type cacheEntry struct {
 	UpdatedAt         *time.Time    `json:"updatedAt,omitempty"`
 	NextAttemptAt     time.Time     `json:"nextAttemptAt"`
 	RateLimitFailures int           `json:"rateLimitFailures"`
+	// RateLimited marks the cached sample itself as a 429. The failure
+	// streak cannot tell: only a success resets it.
+	RateLimited bool `json:"rateLimited,omitempty"`
 	// CredentialModTime is the credential file write time the sample was
 	// fetched with. An error from an older credential says nothing about
 	// the current one.
@@ -225,6 +228,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 		UpdatedAt:         usage.UpdatedAt,
 		NextAttemptAt:     next,
 		RateLimitFailures: failures,
+		RateLimited:       result.RateLimited,
 		CredentialModTime: account.CredentialModTime,
 	}
 	entry.Windows = cacheWindows(usage.Windows)
@@ -243,7 +247,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 // budget. A rate limit belongs to the account, not the credential, so its
 // backoff stands, and a good sample keeps its budget across token renewals.
 func (e *cacheEntry) errorFromOtherCredential(account auth.Account) bool {
-	return e.Error != "" && e.RateLimitFailures == 0 && !e.CredentialModTime.Equal(account.CredentialModTime)
+	return e.Error != "" && !e.RateLimited && !e.CredentialModTime.Equal(account.CredentialModTime)
 }
 
 func (e *cacheEntry) toUsage(account auth.Account) AccountUsage {
