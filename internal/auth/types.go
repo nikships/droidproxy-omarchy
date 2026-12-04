@@ -81,7 +81,11 @@ type Account struct {
 	// this passing is not the account expiring.
 	Expired  *time.Time
 	FilePath string
-	Disabled bool
+	// CredentialModTime is when the credential file was last written. A
+	// re-login or token renewal rewrites the file in place under the same ID,
+	// so this is what tells a new credential from the old one. Zero for Meta.
+	CredentialModTime time.Time
+	Disabled          bool
 	// OrganizationName is the raw organization_name from a Claude auth JSON.
 	OrganizationName string
 	// ClaudeSeatLabel is the classified seat suffix (e.g. "Personal Max").

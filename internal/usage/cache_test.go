@@ -439,3 +439,63 @@ func TestLocalFailureDoesNotReserveBudget(t *testing.T) {
 		t.Fatalf("second read = %+v, want fresh sample", got)
 	}
 }
+
+// A re-login rewrites the credential file in place under the same ID. The
+// error the old credential got must not outlive it: the next read refetches
+// at once instead of serving the cached error for the rest of the budget.
+func TestErrorFromReplacedCredentialIsRefetchedAtOnce(t *testing.T) {
+	clock := newTestClock()
+	cache := newUsageCache("", clock.now, noJitter)
+	before := cacheAccount("claude.json", auth.Claude)
+	before.CredentialModTime = clock.now()
+	var calls atomic.Int32
+	fetch := func(account auth.Account, failing bool) func() AccountUsage {
+		return func() AccountUsage {
+			calls.Add(1)
+			if failing {
+				return failedAccount(account, "Token refresh failed: Token refresh failed")
+			}
+			return cacheSample(account, clock.now())
+		}
+	}
+
+	if got := cache.usage(before, fetch(before, true)); got.Error == "" {
+		t.Fatal("first read should surface the refresh error")
+	}
+	clock.advance(time.Minute)
+	if got := cache.usage(before, fetch(before, true)); got.Error == "" || calls.Load() != 1 {
+		t.Fatalf("same credential inside the budget: calls = %d, error = %q; want the cached error and no refetch", calls.Load(), got.Error)
+	}
+
+	after := before
+	after.CredentialModTime = clock.now()
+	got := cache.usage(after, fetch(after, false))
+	if calls.Load() != 2 {
+		t.Fatalf("calls after re-login = %d, want 2 (immediate refetch)", calls.Load())
+	}
+	if got.Error != "" || len(got.Windows) != 1 {
+		t.Fatalf("read after re-login = %+v, want a fresh sample", got)
+	}
+}
+
+// Token renewals rewrite the credential file often. A good sample keeps its
+// budget across them, and a rate limit keeps its backoff, so renewals never
+// spend the provider's usage quota.
+func TestReplacedCredentialKeepsBudgetForGoodSamplesAndRateLimits(t *testing.T) {
+	clock := newTestClock()
+	cache := newUsageCache("", clock.now, noJitter)
+	good := cacheAccount("claude.json", auth.Claude)
+	limited := cacheAccount("other-seat.json", auth.Claude)
+	good.CredentialModTime, limited.CredentialModTime = clock.now(), clock.now()
+	var calls atomic.Int32
+	cache.usage(good, func() AccountUsage { calls.Add(1); return cacheSample(good, clock.now()) })
+	cache.usage(limited, func() AccountUsage { calls.Add(1); return rateLimitedSample(limited, nil) })
+
+	clock.advance(time.Minute)
+	good.CredentialModTime, limited.CredentialModTime = clock.now(), clock.now()
+	cache.usage(good, func() AccountUsage { calls.Add(1); return cacheSample(good, clock.now()) })
+	cache.usage(limited, func() AccountUsage { calls.Add(1); return rateLimitedSample(limited, nil) })
+	if calls.Load() != 2 {
+		t.Fatalf("calls after token renewal = %d, want 2 (budgets kept)", calls.Load())
+	}
+}

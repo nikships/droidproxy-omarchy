@@ -518,3 +518,17 @@ func TestProviderUsageSignatureChangesOnTokenRenewal(t *testing.T) {
 		t.Fatalf("signature for unrefreshable expired account = %q, want empty", got)
 	}
 }
+
+// A re-login rewrites the credential file in place under the same ID and
+// expiry state, so only the file's write time tells the new credential from
+// the old one. The signature must change, or the old error card stays up.
+func TestProviderUsageSignatureChangesWhenCredentialIsRewritten(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	written := time.Now().Add(-time.Hour)
+	old := []auth.Account{{ID: "claude-a.json", Type: auth.Claude, Expired: &future, CanRefresh: true, CredentialModTime: written}}
+	relogged := []auth.Account{{ID: "claude-a.json", Type: auth.Claude, Expired: &future, CanRefresh: true, CredentialModTime: written.Add(time.Hour)}}
+
+	if providerUsageSignature(auth.Claude, old) == providerUsageSignature(auth.Claude, relogged) {
+		t.Fatal("signature must change when the credential file is rewritten")
+	}
+}
