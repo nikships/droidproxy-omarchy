@@ -67,6 +67,10 @@ type AccountUsage struct {
 	// polling budget for them, or a token renewed seconds later would
 	// still show the cached error until the reservation lapses.
 	LocalFailure bool `json:"-"`
+	// Unreachable marks a request that never reached the server (DNS or
+	// connect failure). It cost no quota, so it spends no polling budget,
+	// and the tracker retries it until the network is back.
+	Unreachable bool `json:"-"`
 	// ResetCredits is the banked-reset state (Codex and Claude only).
 	ResetCredits *ResetCredits `json:"-"`
 }
@@ -125,6 +129,13 @@ func failedAccount(account auth.Account, message string) AccountUsage {
 func localFailure(account auth.Account, message string) AccountUsage {
 	usage := failedAccount(account, message)
 	usage.LocalFailure = true
+	return usage
+}
+
+// requestFailure is failedAccount for an error from sending a request.
+func requestFailure(account auth.Account, err error) AccountUsage {
+	usage := failedAccount(account, errText(err))
+	usage.Unreachable = unreachable(err)
 	return usage
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,6 +27,9 @@ import (
 
 const (
 	requestTimeout = 15 * time.Second
+
+	unreachableRetryStart = 5 * time.Second
+	unreachableRetryMax   = time.Minute
 
 	codexUsageEndpoint       = "https://chatgpt.com/backend-api/wham/usage"
 	claudeUsageEndpoint      = "https://api.anthropic.com/api/oauth/usage"
@@ -68,6 +72,9 @@ type Tracker struct {
 	probeMeta func(accountID string) meta.ProbeOutcome
 
 	cache *usageCache
+	// retryWait sleeps between retries of unreachable accounts; tests
+	// inject a stub.
+	retryWait func(time.Duration)
 }
 
 // NewTracker creates a tracker with the default HTTP client and endpoints.
@@ -85,6 +92,7 @@ func NewTracker() *Tracker {
 		cache: newUsageCache(filepath.Join(paths.DataDir(), "usage-cache.json"), time.Now, func() time.Duration {
 			return time.Duration(rand.Int64N(int64(30 * time.Second)))
 		}),
+		retryWait: time.Sleep,
 	}
 }
 
@@ -201,21 +209,77 @@ func (t *Tracker) refresh(codexAccounts, claudeAccounts, grokAccounts, metaAccou
 	}
 
 	go func() {
-		results := t.fetch(enabled)
-		t.mu.Lock()
-		if generation != t.generation {
+		pending := enabled
+		results := t.fetch(pending)
+		for delay := unreachableRetryStart; t.publish(generation, results); delay = min(2*delay, unreachableRetryMax) {
+			if pending = unreachableAccounts(pending, results); len(pending) == 0 {
+				return
+			}
+			t.retryWait(delay)
+			t.mu.Lock()
+			superseded := generation != t.generation
 			t.mu.Unlock()
-			return
-		}
-		t.accounts = results
-		t.refreshin = false
-		notify := t.onChange
-		t.mu.Unlock()
-		if notify != nil {
-			notify()
+			if superseded {
+				return
+			}
+			results = t.fetch(pending)
 		}
 	}()
 }
+
+// publish merges results into the snapshot unless a newer refresh has
+// started, and reports whether it did.
+func (t *Tracker) publish(generation int, results []AccountUsage) bool {
+	t.mu.Lock()
+	if generation != t.generation {
+		t.mu.Unlock()
+		return false
+	}
+	fresh := make(map[string]AccountUsage, len(results))
+	for _, r := range results {
+		fresh[usageKey(r.Provider, r.ID)] = r
+	}
+	merged := make([]AccountUsage, 0, len(t.accounts)+len(results))
+	for _, a := range t.accounts {
+		key := usageKey(a.Provider, a.ID)
+		if r, ok := fresh[key]; ok {
+			a = r
+			delete(fresh, key)
+		}
+		merged = append(merged, a)
+	}
+	for _, r := range fresh {
+		merged = append(merged, r)
+	}
+	t.accounts = sortAccountUsages(merged)
+	t.refreshin = false
+	notify := t.onChange
+	t.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
+	return true
+}
+
+// unreachableAccounts keeps the accounts whose request never reached the
+// server.
+func unreachableAccounts(accounts []auth.Account, results []AccountUsage) []auth.Account {
+	failed := map[string]bool{}
+	for _, r := range results {
+		if r.Unreachable {
+			failed[usageKey(r.Provider, r.ID)] = true
+		}
+	}
+	var out []auth.Account
+	for _, a := range accounts {
+		if failed[usageKey(string(a.Type), a.ID)] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func usageKey(provider, id string) string { return provider + "/" + id }
 
 // eligibleAccounts keeps the accounts usage is read for. Disabled and expired
 // accounts are skipped; Meta ignores key expiry, since a stale card still
@@ -362,14 +426,28 @@ func (t *Tracker) clientAndURL(kind string) (*http.Client, string) {
 }
 
 // errText maps transport errors to the user-facing strings URLSession
-// produced on macOS where the wording matters (timeouts).
+// produced on macOS.
 func errText(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) ||
+	var dnsErr *net.DNSError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) ||
 		strings.Contains(err.Error(), "context deadline exceeded") ||
-		strings.Contains(err.Error(), "Client.Timeout") {
+		strings.Contains(err.Error(), "Client.Timeout"):
 		return "The request timed out."
+	case errors.As(err, &dnsErr):
+		return "A server with the specified hostname could not be found."
+	case unreachable(err):
+		return "Could not connect to the server."
 	}
 	return err.Error()
+}
+
+// unreachable reports whether a request failed before reaching the server:
+// the host name did not resolve or the connection was never made.
+func unreachable(err error) bool {
+	var dnsErr *net.DNSError
+	var opErr *net.OpError
+	return errors.As(err, &dnsErr) || errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 func doJSON(client *http.Client, request *http.Request) ([]byte, int, http.Header, error) {
@@ -430,7 +508,7 @@ func (t *Tracker) fetchCodexUsage(account auth.Account) AccountUsage {
 func (t *Tracker) fetchJSONUsage(account auth.Account, client *http.Client, request *http.Request, parse func(any) []Window) AccountUsage {
 	data, status, header, err := doJSON(client, request)
 	if err != nil {
-		return failedAccount(account, errText(err))
+		return requestFailure(account, err)
 	}
 	if status < 200 || status >= 300 {
 		return failedResponse(account, fmt.Sprintf("Usage API returned %d", status), status, header)
@@ -471,7 +549,7 @@ func (t *Tracker) fetchGrokUsage(account auth.Account) AccountUsage {
 
 	data, status, header, err := doJSON(client, request)
 	if err != nil {
-		return failedAccount(account, errText(err))
+		return requestFailure(account, err)
 	}
 	// No retry on 401: the bearer resolver refreshes only on local expiry,
 	// so a retry would resend the same rejected token.
@@ -525,7 +603,7 @@ func (t *Tracker) fetchAntigravityUsage(account auth.Account) AccountUsage {
 
 	data, status, header, err := doJSON(client, request)
 	if err != nil {
-		return failedAccount(account, errText(err))
+		return requestFailure(account, err)
 	}
 	if status < 200 || status >= 300 {
 		return failedResponse(account, fmt.Sprintf("Antigravity usage API returned %d", status), status, header)
@@ -602,7 +680,9 @@ func (t *Tracker) fetchClaudeUsage(account auth.Account) AccountUsage {
 	if expired {
 		newToken, err := t.refreshClaudeTokens(account.FilePath)
 		if err != nil {
-			return failedAccount(account, "Token refresh failed: "+err.Error())
+			usage := requestFailure(account, err)
+			usage.Error = "Token refresh failed: " + usage.Error
+			return usage
 		}
 		token = newToken
 	}
@@ -612,7 +692,7 @@ func (t *Tracker) fetchClaudeUsage(account auth.Account) AccountUsage {
 func (t *Tracker) executeClaudeUsageRequest(account auth.Account, client *http.Client, endpoint, token string) AccountUsage {
 	data, status, header, err := doJSON(client, makeClaudeUsageRequest(endpoint, token))
 	if err != nil {
-		return failedAccount(account, errText(err))
+		return requestFailure(account, err)
 	}
 	if status == 401 || status == 403 {
 		return t.retryClaudeUsageAfterRefresh(account, client, endpoint)
@@ -633,11 +713,15 @@ func (t *Tracker) retryClaudeUsageAfterRefresh(account auth.Account, client *htt
 	}
 	newToken, err := t.refreshClaudeTokens(account.FilePath)
 	if err != nil {
-		return failedAccount(account, "Retry token refresh failed: "+err.Error())
+		usage := requestFailure(account, err)
+		usage.Error = "Retry token refresh failed: " + usage.Error
+		return usage
 	}
 	data, status, header, err := doJSON(client, makeClaudeUsageRequest(endpoint, newToken))
 	if err != nil || data == nil {
-		return failedAccount(account, "No HTTP response on retry")
+		usage := failedAccount(account, "No HTTP response on retry")
+		usage.Unreachable = err != nil && unreachable(err)
+		return usage
 	}
 	if status != 200 {
 		return failedResponse(account, fmt.Sprintf("Claude usage returned %d after refresh retry", status), status, header)
@@ -695,7 +779,10 @@ func (t *Tracker) refreshClaudeTokens(filePath string) (string, error) {
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	data, status, _, err := doJSON(client, request)
-	if err != nil || status != 200 {
+	if err != nil {
+		return "", err
+	}
+	if status != 200 {
 		return "", errors.New("Token refresh failed")
 	}
 
