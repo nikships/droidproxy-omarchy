@@ -51,7 +51,7 @@ func cacheSample(account auth.Account, at time.Time) AccountUsage {
 
 func rateLimitedSample(account auth.Account, retryAfter *time.Time) AccountUsage {
 	usage := failedAccount(account, "Claude usage API returned 429")
-	usage.RateLimited = true
+	usage.failure = failureRateLimited
 	usage.RetryAfter = retryAfter
 	return usage
 }
@@ -254,8 +254,8 @@ func TestRefreshHonorsCodexRetryAfterOnManualRefresh(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("usage API calls = %d, want 1", calls.Load())
 	}
-	if !got.RateLimited || got.RetryAfter == nil {
-		t.Fatalf("RateLimited=%v RetryAfter=%v, want rate-limited with Retry-After so the cache backs off", got.RateLimited, got.RetryAfter)
+	if got.failure != failureRateLimited || got.RetryAfter == nil {
+		t.Fatalf("failure=%q RetryAfter=%v, want rate-limited with Retry-After so the cache backs off", got.failure, got.RetryAfter)
 	}
 }
 
@@ -271,8 +271,8 @@ func TestGrokUsage429IsRateLimited(t *testing.T) {
 	account := auth.Account{ID: "grok.json", Type: auth.Grok, FilePath: "/tmp/grok.json"}
 
 	got := tracker.fetchGrokUsage(account)
-	if !got.RateLimited || got.RetryAfter == nil {
-		t.Fatalf("RateLimited=%v RetryAfter=%v, want rate-limited with Retry-After", got.RateLimited, got.RetryAfter)
+	if got.failure != failureRateLimited || got.RetryAfter == nil {
+		t.Fatalf("failure=%q RetryAfter=%v, want rate-limited with Retry-After", got.failure, got.RetryAfter)
 	}
 }
 
@@ -300,8 +300,8 @@ func TestCodexCredits429MarksSampleRateLimited(t *testing.T) {
 	if got.Error != "" {
 		t.Fatalf("usage read itself succeeded, got error %q", got.Error)
 	}
-	if !got.RateLimited || got.RetryAfter == nil {
-		t.Fatalf("RateLimited=%v RetryAfter=%v, want credits 429 propagated", got.RateLimited, got.RetryAfter)
+	if got.failure != failureRateLimited || got.RetryAfter == nil {
+		t.Fatalf("failure=%q RetryAfter=%v, want credits 429 propagated", got.failure, got.RetryAfter)
 	}
 	if until := time.Until(*got.RetryAfter); until < 59*time.Minute || until > 61*time.Minute {
 		t.Fatalf("RetryAfter in %v, want ~1h", until)
@@ -327,8 +327,8 @@ func TestMetaProbe429MarksSampleRateLimited(t *testing.T) {
 	if got.Error != "" {
 		t.Fatalf("stored snapshot should serve, got error %q", got.Error)
 	}
-	if !got.RateLimited || got.RetryAfter == nil {
-		t.Fatalf("RateLimited=%v RetryAfter=%v, want probe 429 propagated", got.RateLimited, got.RetryAfter)
+	if got.failure != failureRateLimited || got.RetryAfter == nil {
+		t.Fatalf("failure=%q RetryAfter=%v, want probe 429 propagated", got.failure, got.RetryAfter)
 	}
 	if until := time.Until(*got.RetryAfter); until < 59*time.Minute || until > 61*time.Minute {
 		t.Fatalf("RetryAfter in %v, want ~1h", until)
@@ -420,7 +420,7 @@ func TestLocalFailureDoesNotReserveBudget(t *testing.T) {
 	var calls atomic.Int32
 	fetch := func() AccountUsage {
 		if calls.Add(1) == 1 {
-			return AccountUsage{Error: "Access token expired", LocalFailure: true}
+			return AccountUsage{Error: "Access token expired", failure: failureLocal}
 		}
 		now := clock.now()
 		used := 5.0
@@ -569,7 +569,7 @@ func TestUnreachableFailureKeepsSampleAndDoesNotSpendBudget(t *testing.T) {
 	offline := func() AccountUsage {
 		calls.Add(1)
 		usage := failedAccount(account, "Could not connect to the server.")
-		usage.Unreachable = true
+		usage.failure = failureUnreachable
 		return usage
 	}
 	got := cache.usage(account, offline)

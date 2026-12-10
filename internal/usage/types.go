@@ -4,7 +4,9 @@ package usage
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -59,20 +61,45 @@ type AccountUsage struct {
 	Error        string     `json:"error"`
 	Windows      []Window   `json:"windows"`
 	UpdatedAt    *time.Time `json:"-"`
-	// RateLimited (HTTP 429) and RetryAfter drive the polling cache backoff.
-	RateLimited bool       `json:"-"`
-	RetryAfter  *time.Time `json:"-"`
-	// LocalFailure marks failures decided without an upstream request
-	// (missing/expired stored token): the cache must not reserve the
-	// polling budget for them, or a token renewed seconds later would
-	// still show the cached error until the reservation lapses.
-	LocalFailure bool `json:"-"`
-	// Unreachable marks a request that never reached the server (DNS or
-	// connect failure). It cost no quota, so it spends no polling budget,
-	// and the tracker retries it until the network is back.
-	Unreachable bool `json:"-"`
+	failure      failureKind
+	// RetryAfter is the provider's Retry-After; the cache waits at least
+	// that long before the next request.
+	RetryAfter *time.Time `json:"-"`
 	// ResetCredits is the banked-reset state (Codex and Claude only).
 	ResetCredits *ResetCredits `json:"-"`
+}
+
+// failureKind sorts a failed usage read by what can clear it. Each failure
+// is classified once, where it is built; the zero value is a read that
+// failed nothing.
+type failureKind string
+
+const (
+	// failurePermanent needs a Re-login or a change on the provider's side:
+	// rejected credentials, other 4xx answers, failed token refreshes that
+	// got an answer, and answers without quota windows.
+	failurePermanent failureKind = "permanent"
+	// failureLocal was decided without a request (missing or expired stored
+	// token). It reserves no Polling allowance, so a token renewed seconds
+	// later is read at once.
+	failureLocal failureKind = "local"
+	// failureUnreachable is Unreachable: it reserves no Polling allowance,
+	// and the tracker retries it on a short backoff.
+	failureUnreachable failureKind = "unreachable"
+	// failureTransient was sent but got no usable answer: a timeout, a
+	// dropped connection, or HTTP 5xx. The tracker retries it once the
+	// Polling allowance has passed.
+	failureTransient failureKind = "transient"
+	// failureRateLimited is HTTP 429. It starts a Rate-limit backoff, after
+	// which the tracker retries it. A good sample carries it when a side
+	// request (Codex banked resets, the Meta probe) was refused.
+	failureRateLimited failureKind = "rateLimited"
+)
+
+// clearsWithTime reports whether waiting and asking again can clear the
+// failure.
+func (f failureKind) clearsWithTime() bool {
+	return f == failureUnreachable || f == failureTransient || f == failureRateLimited
 }
 
 // newWindow builds a Window from a used percentage, computing the
@@ -122,26 +149,45 @@ func failedAccount(account auth.Account, message string) AccountUsage {
 		Email:        account.DisplayName(),
 		Error:        message,
 		UpdatedAt:    &now,
+		failure:      failurePermanent,
 	}
 }
 
 // localFailure is failedAccount for checks that never leave the machine.
 func localFailure(account auth.Account, message string) AccountUsage {
 	usage := failedAccount(account, message)
-	usage.LocalFailure = true
+	usage.failure = failureLocal
 	return usage
 }
 
 // requestFailure is failedAccount for an error from sending a request.
 func requestFailure(account auth.Account, err error) AccountUsage {
 	usage := failedAccount(account, errText(err))
-	usage.Unreachable = unreachable(err)
+	usage.failure = transportFailure(err)
 	return usage
+}
+
+// transportFailure classifies an error from sending a request. Errors the
+// HTTP client did not raise, such as a refused token refresh, are permanent.
+func transportFailure(err error) failureKind {
+	var urlErr *url.Error
+	switch {
+	case unreachable(err):
+		return failureUnreachable
+	case errors.As(err, &urlErr):
+		return failureTransient
+	}
+	return failurePermanent
 }
 
 func failedResponse(account auth.Account, message string, status int, header http.Header) AccountUsage {
 	usage := failedAccount(account, message)
-	usage.RateLimited = status == http.StatusTooManyRequests
+	switch {
+	case status == http.StatusTooManyRequests:
+		usage.failure = failureRateLimited
+	case status >= 500:
+		usage.failure = failureTransient
+	}
 	usage.RetryAfter = retryAfterDate(header.Get("Retry-After"), time.Now())
 	return usage
 }

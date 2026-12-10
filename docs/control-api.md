@@ -204,7 +204,7 @@ All keys are always present. Strings are never `null`; use `""`.
 | `settings.set` | `{"key","value"}` | Set one key from `state.settings` (see below). |
 | `model.setEnabled` | `{"slug","enabled"}` | Enable/disable one catalog model (desired state only; the Factory config changes on `factory.apply`). |
 | `factory.apply` | – | Apply/Re-apply Factory custom models (backup first). Writes only enabled providers' enabled models. |
-| `usage.refresh` | – | Refresh OAuth quota windows. |
+| `usage.refresh` | – | Refetch every usage card now, without waiting out the polling allowance. A card in rate-limit backoff keeps its error until the backoff ends. |
 | `usage.redeemReset` | `{"provider","accountId"}` | Spend one banked usage reset (Codex and Claude). The panel confirms first; never automatic. |
 | `usage.copyCurl` | `{"provider","accountId"}` | Copy a `curl` for that account's [usage endpoint](#usage-endpoint) (what clicking a quota gauge does). |
 | `update.check` | – | Check for updates now. |

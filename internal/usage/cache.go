@@ -37,9 +37,9 @@ type cacheEntry struct {
 	UpdatedAt         *time.Time    `json:"updatedAt,omitempty"`
 	NextAttemptAt     time.Time     `json:"nextAttemptAt"`
 	RateLimitFailures int           `json:"rateLimitFailures"`
-	// RateLimited marks the cached sample itself as a 429. The failure
-	// streak cannot tell: only a success resets it.
-	RateLimited bool `json:"rateLimited,omitempty"`
+	// Failure is the cached sample's own failure. The rate-limit streak
+	// cannot tell whether the sample is a 429: only a success resets it.
+	Failure failureKind `json:"failure,omitempty"`
 	// CredentialModTime is the credential file write time the sample was
 	// fetched with. An error from an older credential says nothing about
 	// the current one.
@@ -116,6 +116,27 @@ func (c *usageCache) invalidate(account auth.Account) {
 		c.persistLocked()
 	}
 	c.mu.Unlock()
+}
+
+// skipAllowance makes the next read refetch unless the account is in
+// Rate-limit backoff.
+func (c *usageCache) skipAllowance(account auth.Account) {
+	c.mu.Lock()
+	if entry, ok := c.entries[c.keyFor(account)]; ok && !(entry.Failure == failureRateLimited && c.now().Before(entry.NextAttemptAt)) {
+		entry.NextAttemptAt = time.Time{}
+		c.persistLocked()
+	}
+	c.mu.Unlock()
+}
+
+// nextAttempt is when the account's next usage request may go out.
+func (c *usageCache) nextAttempt(account auth.Account) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.entries[c.keyFor(account)]; ok {
+		return entry.NextAttemptAt
+	}
+	return time.Time{}
 }
 
 // recordObserved rewrites the cached sample from a local observation
@@ -206,7 +227,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 	}
 	backoff := interval
 	switch {
-	case result.RateLimited:
+	case result.failure == failureRateLimited:
 		failures = min(maxRateLimitStreak, failures+1)
 		backoff = min(maxRateLimitBackoff, 300*time.Second<<(failures-1))
 	case result.Error == "":
@@ -219,7 +240,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 	if result.RetryAfter != nil && result.RetryAfter.After(next) {
 		next = *result.RetryAfter
 	}
-	if result.LocalFailure || result.Unreachable {
+	if result.failure == failureLocal || result.failure == failureUnreachable {
 		next = c.now()
 	}
 
@@ -228,7 +249,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 		UpdatedAt:         usage.UpdatedAt,
 		NextAttemptAt:     next,
 		RateLimitFailures: failures,
-		RateLimited:       result.RateLimited,
+		Failure:           result.failure,
 		CredentialModTime: account.CredentialModTime,
 	}
 	entry.Windows = cacheWindows(usage.Windows)
@@ -247,7 +268,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 // budget. A rate limit belongs to the account, not the credential, so its
 // backoff stands, and a good sample keeps its budget across token renewals.
 func (e *cacheEntry) errorFromOtherCredential(account auth.Account) bool {
-	return e.Error != "" && !e.RateLimited && !e.CredentialModTime.Equal(account.CredentialModTime)
+	return e.Error != "" && e.Failure != failureRateLimited && !e.CredentialModTime.Equal(account.CredentialModTime)
 }
 
 func (e *cacheEntry) toUsage(account auth.Account) AccountUsage {
@@ -258,6 +279,7 @@ func (e *cacheEntry) toUsage(account auth.Account) AccountUsage {
 		Email:        account.DisplayName(),
 		Error:        e.Error,
 		UpdatedAt:    e.UpdatedAt,
+		failure:      e.Failure,
 	}
 	for _, w := range e.Windows {
 		win := newWindow(w.Title, w.UsedPercent, w.ResetText, w.ResetDate)

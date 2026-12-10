@@ -78,9 +78,11 @@ type Tracker struct {
 	probeMeta func(accountID string) meta.ProbeOutcome
 
 	cache *usageCache
-	// retryWait sleeps between retries of unreachable accounts; tests
-	// inject a stub.
-	retryWait func(time.Duration)
+	// after runs f once d has passed and returns a func that cancels it;
+	// tests inject a manual timer.
+	after func(d time.Duration, f func()) (stop func())
+	// stopRetry cancels the pending retry of error cards time can clear.
+	stopRetry func()
 }
 
 // NewTracker creates a tracker with the default HTTP client and endpoints.
@@ -99,7 +101,10 @@ func NewTracker(dataDir string, now func() time.Time) *Tracker {
 		cache: newUsageCache(filepath.Join(dataDir, "usage-cache.json"), now, func() time.Duration {
 			return time.Duration(rand.Int64N(int64(30 * time.Second)))
 		}),
-		retryWait: time.Sleep,
+		after: func(d time.Duration, f func()) func() {
+			timer := time.AfterFunc(d, f)
+			return func() { timer.Stop() }
+		},
 	}
 }
 
@@ -235,15 +240,29 @@ func usageFingerprint(accounts []auth.Account) string {
 	return strings.Join(ids, "|")
 }
 
-// Refresh fetches usage for every eligible stored account. Accounts are
-// queried concurrently; the snapshot starts as loading placeholders and is
-// replaced by the sorted results. An empty selection clears the snapshot.
+// RefreshNow is Refresh for a person asking for fresh numbers: it skips the
+// Polling allowance, but not a Rate-limit backoff.
+func (t *Tracker) RefreshNow() {
+	for _, a := range eligibleAccounts(shown(t.storedAccounts())) {
+		t.cache.skipAllowance(a)
+	}
+	t.Refresh()
+}
+
+// Refresh fetches usage for every eligible stored account, within each
+// account's Polling allowance. Accounts are queried concurrently; the
+// snapshot starts as loading placeholders and is replaced by the sorted
+// results. An empty selection clears the snapshot.
 func (t *Tracker) Refresh() {
 	enabled := eligibleAccounts(shown(t.storedAccounts()))
 
 	t.mu.Lock()
 	t.generation++
 	generation := t.generation
+	if t.stopRetry != nil {
+		t.stopRetry()
+		t.stopRetry = nil
+	}
 	if len(enabled) == 0 {
 		t.accounts = nil
 		t.refreshin = false
@@ -268,22 +287,60 @@ func (t *Tracker) Refresh() {
 	}
 
 	go func() {
-		pending := enabled
-		results := t.fetch(pending)
-		for delay := unreachableRetryStart; t.publish(generation, results); delay = min(2*delay, unreachableRetryMax) {
-			if pending = unreachableAccounts(pending, results); len(pending) == 0 {
-				return
-			}
-			t.retryWait(delay)
-			t.mu.Lock()
-			superseded := generation != t.generation
-			t.mu.Unlock()
-			if superseded {
-				return
-			}
-			results = t.fetch(pending)
+		results := t.fetch(enabled)
+		if t.publish(generation, results) {
+			t.retryLater(generation, enabled, results, unreachableRetryStart)
 		}
 	}()
+}
+
+// retryLater schedules one wake-up that refetches the error cards time can
+// clear: Unreachable ones after backoff, the rest when the cache allows
+// their next request. Meta is left out: its card updates from live traffic,
+// and its probe is a real request.
+func (t *Tracker) retryLater(generation int, accounts []auth.Account, results []AccountUsage, backoff time.Duration) {
+	byKey := make(map[string]AccountUsage, len(results))
+	for _, r := range results {
+		byKey[usageKey(r.Provider, r.ID)] = r
+	}
+	now := t.cache.now()
+	var pending []auth.Account
+	var wait time.Duration
+	for _, a := range accounts {
+		r := byKey[usageKey(string(a.Type), a.ID)]
+		if a.Type == auth.Meta || r.Error == "" || !r.failure.clearsWithTime() {
+			continue
+		}
+		due := backoff
+		if r.failure != failureUnreachable {
+			due = max(0, t.cache.nextAttempt(a).Sub(now))
+		}
+		if len(pending) == 0 || due < wait {
+			wait = due
+		}
+		pending = append(pending, a)
+	}
+	if len(pending) == 0 {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if generation != t.generation {
+		return
+	}
+	t.stopRetry = t.after(wait, func() {
+		t.mu.Lock()
+		current := generation == t.generation
+		t.mu.Unlock()
+		if !current {
+			return
+		}
+		results := t.fetch(pending)
+		if t.publish(generation, results) {
+			t.retryLater(generation, pending, results, min(2*backoff, unreachableRetryMax))
+		}
+	})
 }
 
 // publish merges results into the snapshot unless a newer refresh has
@@ -318,24 +375,6 @@ func (t *Tracker) publish(generation int, results []AccountUsage) bool {
 		notify()
 	}
 	return true
-}
-
-// unreachableAccounts keeps the accounts whose request never reached the
-// server.
-func unreachableAccounts(accounts []auth.Account, results []AccountUsage) []auth.Account {
-	failed := map[string]bool{}
-	for _, r := range results {
-		if r.Unreachable {
-			failed[usageKey(r.Provider, r.ID)] = true
-		}
-	}
-	var out []auth.Account
-	for _, a := range accounts {
-		if failed[usageKey(string(a.Type), a.ID)] {
-			out = append(out, a)
-		}
-	}
-	return out
 }
 
 func usageKey(provider, id string) string { return provider + "/" + id }
@@ -565,7 +604,7 @@ func (t *Tracker) fetchCodexUsage(account auth.Account) AccountUsage {
 		credits, limited, retryAfter := t.fetchCodexResetCredits(account)
 		usage.ResetCredits = credits
 		if limited {
-			usage.RateLimited = true
+			usage.failure = failureRateLimited
 			usage.RetryAfter = retryAfter
 		}
 	}
@@ -699,7 +738,7 @@ func (t *Tracker) fetchMetaUsage(account auth.Account) AccountUsage {
 	if outcome.RateLimited {
 		// The stored snapshot still serves, but the cache must honor
 		// the provider cooldown instead of the 60s probe interval.
-		usage.RateLimited = true
+		usage.failure = failureRateLimited
 		usage.RetryAfter = retryAfterDate(outcome.RetryAfter, time.Now())
 	}
 	return usage
@@ -787,7 +826,9 @@ func (t *Tracker) retryClaudeUsageAfterRefresh(account auth.Account, client *htt
 	data, status, header, err := doJSON(client, makeClaudeUsageRequest(endpoint, newToken))
 	if err != nil || data == nil {
 		usage := failedAccount(account, "No HTTP response on retry")
-		usage.Unreachable = err != nil && unreachable(err)
+		if err != nil {
+			usage.failure = transportFailure(err)
+		}
 		return usage
 	}
 	if status != 200 {
