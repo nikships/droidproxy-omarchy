@@ -85,26 +85,23 @@ func encodeQueryValue(s string) string {
 	return b.String()
 }
 
-// ServeEndpoint answers GET /droidproxy/usage from the given accounts, read
-// through the same polling cache as the Settings gauges.
-func (t *Tracker) ServeEndpoint(filter EndpointFilter, accounts map[auth.ServiceType][]auth.Account, now time.Time) (int, []byte) {
-	candidates := func(st auth.ServiceType) []auth.Account {
-		if filter.Provider != "" && filter.Provider != string(st) || !prefs.IsProviderEnabled(string(st)) {
-			return nil
+// ServeEndpoint answers GET /droidproxy/usage from the stored accounts, read
+// through the same polling cache as the Settings gauges. Unlike the panel, it
+// skips every switched-off provider, not only Grok and Meta.
+func (t *Tracker) ServeEndpoint(filter EndpointFilter, now time.Time) (int, []byte) {
+	accounts := t.storedAccounts()
+	var candidates []auth.Account
+	for _, a := range accounts {
+		if (filter.Provider == "" || filter.Provider == string(a.Type)) && prefs.IsProviderEnabled(string(a.Type)) &&
+			(filter.Account == "" || accountMatches(a, filter.Account)) {
+			candidates = append(candidates, a)
 		}
-		var out []auth.Account
-		for _, a := range accounts[st] {
-			if filter.Account == "" || accountMatches(a, filter.Account) {
-				out = append(out, a)
-			}
-		}
-		return out
 	}
-	eligible := eligibleAccounts(candidates(auth.Codex), candidates(auth.Claude), candidates(auth.Grok), candidates(auth.Meta), candidates(auth.Antigravity))
+	eligible := eligibleAccounts(candidates)
 	if len(eligible) == 0 {
 		available := []map[string]string{}
-		for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta, auth.Antigravity} {
-			for _, a := range accounts[st] {
+		for _, st := range usageProviders {
+			for _, a := range ofType(accounts, st) {
 				available = append(available, map[string]string{"provider": string(st), "account": a.DisplayName(), "id": a.ID})
 			}
 		}

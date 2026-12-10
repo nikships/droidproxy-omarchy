@@ -209,7 +209,7 @@ func (d *Daemon) Call(ctx context.Context, method string, params json.RawMessage
 		return control.OK(message).WithTitle(authResultTitle)
 
 	case "usage.refresh":
-		d.refreshUsage()
+		d.usage.Refresh()
 		return control.OK("")
 
 	case "usage.redeemReset":
@@ -322,18 +322,11 @@ func (d *Daemon) redeemReset(provider, accountID string) control.CallResult {
 	if !res.OK {
 		return res
 	}
-	for _, account := range d.usageAccounts(st) {
-		if account.ID != accountID {
-			continue
-		}
-		message, ok := d.usage.RedeemReset(account)
-		if ok {
-			d.refreshUsage()
-			return control.OK(message)
-		}
+	message, ok := d.usage.RedeemReset(st, accountID)
+	if !ok {
 		return control.Fail(message)
 	}
-	return control.Fail("Unknown account.")
+	return control.OK(message)
 }
 
 func (d *Daemon) setProviderEnabled(provider string, enabled bool) control.CallResult {
@@ -352,7 +345,7 @@ func (d *Daemon) setProviderEnabled(provider string, enabled bool) control.CallR
 		}
 	}
 	d.invalidateFactory()
-	d.refreshUsageIfAccountsChanged()
+	d.setUsageAccounts()
 	d.notifyStateChanged()
 	return control.OK("")
 }

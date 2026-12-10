@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 const (
@@ -52,6 +55,10 @@ type Tracker struct {
 	refreshin  bool
 	generation int
 	onChange   func()
+	// authAccounts is every account the daemon knows, from the last
+	// SetAccounts; fingerprint identifies the part of it usage is read for.
+	authAccounts []auth.Account
+	fingerprint  string
 
 	client              *http.Client
 	codexUsageURL       string
@@ -165,22 +172,74 @@ func (t *Tracker) IsRefreshing() bool {
 	return t.refreshin
 }
 
-// Refresh fetches usage for every eligible Codex, Claude, Grok, and Meta
-// account. Accounts are queried concurrently; the snapshot starts as loading
-// placeholders and is replaced by the sorted results. Disabled and expired
-// accounts are skipped (Meta ignores key expiry: a stale card still shows its
-// "as of" time), and an empty selection clears the snapshot.
-func (t *Tracker) Refresh(codexAccounts, claudeAccounts, grokAccounts, metaAccounts []auth.Account) {
-	t.refresh(codexAccounts, claudeAccounts, grokAccounts, metaAccounts, nil)
+// usageProviders are the providers with usage cards, in endpoint order.
+var usageProviders = []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta, auth.Antigravity}
+
+// SetAccounts stores every account the daemon knows and refreshes usage when
+// the accounts usage is read for changed since the last call. Call it on
+// every auth change and provider switch.
+func (t *Tracker) SetAccounts(accounts []auth.Account) {
+	t.mu.Lock()
+	t.authAccounts = append([]auth.Account(nil), accounts...)
+	fingerprint := usageFingerprint(shown(t.authAccounts))
+	changed := fingerprint != t.fingerprint
+	t.fingerprint = fingerprint
+	t.mu.Unlock()
+	if changed {
+		t.Refresh()
+	}
 }
 
-// RefreshWithAntigravity is Refresh plus Antigravity accounts.
-func (t *Tracker) RefreshWithAntigravity(codexAccounts, claudeAccounts, grokAccounts, metaAccounts, antigravityAccounts []auth.Account) {
-	t.refresh(codexAccounts, claudeAccounts, grokAccounts, metaAccounts, antigravityAccounts)
+func (t *Tracker) storedAccounts() []auth.Account {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.authAccounts
 }
 
-func (t *Tracker) refresh(codexAccounts, claudeAccounts, grokAccounts, metaAccounts, antigravityAccounts []auth.Account) {
-	enabled := eligibleAccounts(codexAccounts, claudeAccounts, grokAccounts, metaAccounts, antigravityAccounts)
+// shown drops the accounts of a switched-off Grok or Meta provider: they show
+// no usage (SettingsView parity), and for Meta this also keeps a stale card
+// from spending quota on a probe.
+func shown(accounts []auth.Account) []auth.Account {
+	var out []auth.Account
+	for _, a := range accounts {
+		if (a.Type == auth.Grok || a.Type == auth.Meta) && !prefs.IsProviderEnabled(string(a.Type)) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// usageFingerprint mirrors SettingsView.codexUsageAccountSignature, extended
+// to every usage-tracked provider: enabled, unexpired account ids (Meta
+// ignores key expiry). A re-login or token renewal rewrites the credential
+// file in place under the same ID, so each file-based account also carries
+// its credential write time; IDs alone would never retrigger a refresh and an
+// error card from the old credential would stick.
+func usageFingerprint(accounts []auth.Account) string {
+	var ids []string
+	for _, a := range accounts {
+		if !slices.Contains(usageProviders, a.Type) || a.Disabled || a.Type != auth.Meta && a.IsExpired() {
+			continue
+		}
+		id := string(a.Type) + "/" + a.ID
+		if a.Type != auth.Meta {
+			id += "@" + strconv.FormatInt(a.CredentialModTime.UnixNano(), 10)
+			if a.IsAccessExpired() {
+				id += "#access-expired"
+			}
+		}
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, "|")
+}
+
+// Refresh fetches usage for every eligible stored account. Accounts are
+// queried concurrently; the snapshot starts as loading placeholders and is
+// replaced by the sorted results. An empty selection clears the snapshot.
+func (t *Tracker) Refresh() {
+	enabled := eligibleAccounts(shown(t.storedAccounts()))
 
 	t.mu.Lock()
 	t.generation++
@@ -284,24 +343,32 @@ func usageKey(provider, id string) string { return provider + "/" + id }
 // eligibleAccounts keeps the accounts usage is read for. Disabled and expired
 // accounts are skipped; Meta ignores key expiry, since a stale card still
 // shows its "as of" time.
-func eligibleAccounts(codexAccounts, claudeAccounts, grokAccounts, metaAccounts []auth.Account, antigravityAccounts ...[]auth.Account) []auth.Account {
+func eligibleAccounts(accounts []auth.Account) []auth.Account {
 	var enabled []auth.Account
-	standard := append(append([]auth.Account(nil), codexAccounts...), claudeAccounts...)
-	for _, extra := range antigravityAccounts {
-		standard = append(standard, extra...)
-	}
-	for _, a := range standard {
-		if !a.Disabled && !a.IsExpired() {
-			enabled = append(enabled, a)
+	for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Antigravity} {
+		for _, a := range ofType(accounts, st) {
+			if !a.Disabled && !a.IsExpired() {
+				enabled = append(enabled, a)
+			}
 		}
 	}
-	enabled = append(enabled, activeGrokAccounts(grokAccounts)...)
-	for _, a := range metaAccounts {
+	enabled = append(enabled, activeGrokAccounts(ofType(accounts, auth.Grok))...)
+	for _, a := range ofType(accounts, auth.Meta) {
 		if !a.Disabled {
 			enabled = append(enabled, a)
 		}
 	}
 	return enabled
+}
+
+func ofType(accounts []auth.Account, st auth.ServiceType) []auth.Account {
+	var out []auth.Account
+	for _, a := range accounts {
+		if a.Type == st {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // fetch reads usage for already-filtered accounts concurrently and returns
@@ -335,9 +402,9 @@ func (t *Tracker) fetch(accounts []auth.Account) []AccountUsage {
 // last-observed store. Used for live updates when ThinkingProxy sniffs a new
 // snapshot, so a Meta response does not refetch Codex/Claude/Grok usage over
 // the network.
-func (t *Tracker) UpdateMetaAccounts(metaAccounts []auth.Account) {
+func (t *Tracker) UpdateMetaAccounts() {
 	var fresh []AccountUsage
-	for _, a := range metaAccounts {
+	for _, a := range ofType(shown(t.storedAccounts()), auth.Meta) {
 		if !a.Disabled {
 			usage := t.storedMetaUsage(a)
 			if usage.Error == "" {

@@ -10,9 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -94,9 +91,6 @@ type Daemon struct {
 	grokVerifyURL  string
 	metaDeviceCode string
 	metaVerifyURL  string
-	// usageSignature mirrors SettingsView.codexUsageAccountSignature so the
-	// tracker only refreshes when the eligible account set actually changes.
-	usageSig string
 	// Caches.
 	factoryDirty     bool
 	factoryInstalled bool
@@ -149,7 +143,7 @@ func (d *Daemon) run() error {
 
 	d.authMgr.CheckAuthStatus()
 	d.startAuthMonitor()
-	d.refreshUsage()
+	d.usage.Refresh()
 
 	// Start the servers automatically (AppDelegate parity). The automatic
 	// start stays quiet: systemd starts us at every login, and a login toast
@@ -242,76 +236,22 @@ func (d *Daemon) onMetaAccountsChanged() {
 // `response.subscription_usage` event, so Meta quota updates live without
 // refetching the other providers.
 func (d *Daemon) onMetaUsageChanged() {
-	d.usage.UpdateMetaAccounts(d.usageAccounts(auth.Meta))
+	d.usage.UpdateMetaAccounts()
 	d.notifyStateChanged()
 }
 
 func (d *Daemon) onAuthStateChanged() {
 	d.invalidateFactory()
-	d.refreshUsageIfAccountsChanged()
+	d.setUsageAccounts()
 	d.notifyStateChanged()
 }
 
-func (d *Daemon) refreshUsageIfAccountsChanged() {
-	if sig := d.usageSignature(); sig != d.usageSig {
-		d.mu.Lock()
-		d.usageSig = sig
-		d.mu.Unlock()
-		d.refreshUsage()
+func (d *Daemon) setUsageAccounts() {
+	var accounts []auth.Account
+	for _, st := range auth.AllServiceTypes {
+		accounts = append(accounts, d.authMgr.Accounts(st)...)
 	}
-}
-
-// usageAccounts is the account list the quota tracker reads for st. A
-// switched-off Grok or Meta provider shows no usage (SettingsView parity);
-// for Meta this also keeps a stale card from spending quota on a probe.
-func (d *Daemon) usageAccounts(st auth.ServiceType) []auth.Account {
-	if (st == auth.Grok || st == auth.Meta) && !prefs.IsProviderEnabled(string(st)) {
-		return nil
-	}
-	return d.authMgr.Accounts(st)
-}
-
-// usageSignature mirrors SettingsView.codexUsageAccountSignature, extended to
-// every usage-tracked provider: enabled, unexpired Codex, Claude, and Grok
-// account ids plus enabled Meta ids (Meta ignores key expiry). Only a change
-// here refreshes the quota tracker.
-func (d *Daemon) usageSignature() string {
-	var parts []string
-	for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta, auth.Antigravity} {
-		parts = append(parts, providerUsageSignature(st, d.usageAccounts(st)))
-	}
-	return strings.Join(parts, "||")
-}
-
-// providerUsageSignature fingerprints one provider's usage-relevant account
-// set. A re-login or token renewal rewrites the credential file in place
-// under the same ID, so each file-based account also carries its credential
-// write time; IDs alone would never retrigger a refresh and an error card
-// from the old credential would stick.
-func providerUsageSignature(st auth.ServiceType, accounts []auth.Account) string {
-	var ids []string
-	for _, a := range accounts {
-		if a.Disabled {
-			continue
-		}
-		if st != auth.Meta && a.IsExpired() {
-			continue
-		}
-		id := a.ID
-		if st != auth.Meta {
-			id += "@" + strconv.FormatInt(a.CredentialModTime.UnixNano(), 10)
-			if a.IsAccessExpired() {
-				id += "#access-expired"
-			}
-		}
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return strings.Join(ids, "|")
-}
-
-func (d *Daemon) refreshUsage() {
-	go d.usage.RefreshWithAntigravity(d.usageAccounts(auth.Codex), d.usageAccounts(auth.Claude), d.usageAccounts(auth.Grok), d.usageAccounts(auth.Meta), d.usageAccounts(auth.Antigravity))
+	d.usage.SetAccounts(accounts)
 }
 
 // serveUsageEndpoint answers ThinkingProxy's GET /droidproxy/usage.
@@ -320,11 +260,7 @@ func (d *Daemon) serveUsageEndpoint(requestPath string) (int, []byte, bool) {
 	if !ok {
 		return 0, nil, false
 	}
-	accounts := map[auth.ServiceType][]auth.Account{}
-	for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta, auth.Antigravity} {
-		accounts[st] = d.authMgr.Accounts(st)
-	}
-	status, body := d.usage.ServeEndpoint(filter, accounts, time.Now())
+	status, body := d.usage.ServeEndpoint(filter, time.Now())
 	return status, body, true
 }
 
