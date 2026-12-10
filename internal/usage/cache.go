@@ -40,6 +40,10 @@ type cacheEntry struct {
 	// Failure is the cached sample's own failure. The rate-limit streak
 	// cannot tell whether the sample is a 429: only a success resets it.
 	Failure failureKind `json:"failure,omitempty"`
+	// RateLimited repeats Failure == failureRateLimited under the key
+	// earlier versions wrote, so their cache files keep a backoff across
+	// an upgrade.
+	RateLimited bool `json:"rateLimited,omitempty"`
 	// CredentialModTime is the credential file write time the sample was
 	// fetched with. An error from an older credential says nothing about
 	// the current one.
@@ -90,6 +94,11 @@ func newUsageCache(path string, now func() time.Time, jitter func() time.Duratio
 	if path != "" {
 		if data, err := os.ReadFile(path); err == nil {
 			_ = json.Unmarshal(data, &c.entries)
+			for _, entry := range c.entries {
+				if entry.Failure == "" && entry.RateLimited {
+					entry.Failure = failureRateLimited
+				}
+			}
 		}
 	}
 	return c
@@ -250,6 +259,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 		NextAttemptAt:     next,
 		RateLimitFailures: failures,
 		Failure:           result.failure,
+		RateLimited:       result.failure == failureRateLimited,
 		CredentialModTime: account.CredentialModTime,
 	}
 	entry.Windows = cacheWindows(usage.Windows)

@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -615,5 +616,42 @@ func TestTrackerWritesUsageCacheUnderItsDataDir(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
 		t.Fatalf("HOME gained %v, want the tracker to write only under its data dir", entries)
+	}
+}
+
+func TestCacheFromEarlierVersionKeepsRateLimitBackoff(t *testing.T) {
+	clock := newTestClock()
+	path := filepath.Join(t.TempDir(), "usage-cache.json")
+	account := cacheAccount("claude.json", auth.Claude)
+	written := map[string]any{newUsageCache("", clock.now, noJitter).keyFor(account): map[string]any{
+		"error":         "Claude usage API returned 429",
+		"nextAttemptAt": clock.now().Add(time.Hour),
+		"rateLimited":   true,
+	}}
+	data, err := json.Marshal(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newUsageCache(path, clock.now, noJitter)
+	relogin := account
+	relogin.CredentialModTime = clock.now()
+	calls := 0
+	got := cache.usage(relogin, func() AccountUsage { calls++; return cacheSample(relogin, clock.now()) })
+	if calls != 0 || got.Error == "" {
+		t.Fatalf("calls = %d, usage = %+v; want the rate-limited sample kept across a re-login", calls, got)
+	}
+
+	clock.advance(2 * time.Hour)
+	cache.usage(relogin, func() AccountUsage { return cacheSample(relogin, clock.now()) })
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), `"rateLimited"`) {
+		t.Fatalf("saved = %s, want rateLimited cleared after a good sample", saved)
 	}
 }
