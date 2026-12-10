@@ -705,7 +705,6 @@ func TestUpdateMetaAccountsReconcilesCachedSample(t *testing.T) {
 		WeeklyUsedPercent: 20, WeeklyResetsAt: time.Now().Add(24 * time.Hour), ObservedAt: time.Now(),
 	}
 	probes := 0
-	t.Setenv("HOME", t.TempDir())
 	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot { return snapshot })
 	tracker.SetMetaProbe(func(string) meta.ProbeOutcome { probes++; return meta.ProbeOutcome{Recorded: true} })

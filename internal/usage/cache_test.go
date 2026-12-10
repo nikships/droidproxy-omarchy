@@ -291,7 +291,6 @@ func TestCodexCredits429MarksSampleRateLimited(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	t.Setenv("HOME", t.TempDir())
 	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs(srv.URL+"/wham/usage", "", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
@@ -312,7 +311,6 @@ func TestCodexCredits429MarksSampleRateLimited(t *testing.T) {
 // A 429 from the Meta probe must mark the sample rate-limited so the
 // cache honors the provider cooldown instead of the 60s interval.
 func TestMetaProbe429MarksSampleRateLimited(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot {
 		return &meta.UsageSnapshot{
@@ -584,5 +582,38 @@ func TestUnreachableFailureKeepsSampleAndDoesNotSpendBudget(t *testing.T) {
 	cache.usage(account, offline)
 	if calls.Load() != 2 {
 		t.Fatalf("fetches = %d, want 2 (no budget spent while offline)", calls.Load())
+	}
+}
+
+func TestTrackerWritesUsageCacheUnderItsDataDir(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wham/usage", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}}}`))
+	})
+	mux.HandleFunc("/wham/rate-limit-reset-credits", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"credits":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dataDir := t.TempDir()
+	tracker := NewTracker(dataDir, time.Now)
+	tracker.SetBaseURLs(srv.URL+"/wham/usage", "", "")
+	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
+
+	if got := tracker.fetch([]auth.Account{{ID: "codex.json", Type: auth.Codex, FilePath: path}}); len(got) != 1 || got[0].Error != "" {
+		t.Fatalf("fetch = %+v", got)
+	}
+	data, err := os.ReadFile(filepath.Join(dataDir, "usage-cache.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), path) {
+		t.Fatalf("cache = %s, want an entry for %s", data, path)
+	}
+	if entries, _ := os.ReadDir(home); len(entries) != 0 {
+		t.Fatalf("HOME gained %v, want the tracker to write only under its data dir", entries)
 	}
 }
