@@ -265,7 +265,7 @@ func TestGrokUsage429IsRateLimited(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	t.Cleanup(srv.Close)
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLsWithGrok("", "", "", srv.URL)
 	tracker.SetGrokToken(func() (string, *grok.AuthError) { return "tok", nil })
 	account := auth.Account{ID: "grok.json", Type: auth.Grok, FilePath: "/tmp/grok.json"}
@@ -292,7 +292,7 @@ func TestCodexCredits429MarksSampleRateLimited(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	t.Setenv("HOME", t.TempDir())
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs(srv.URL+"/wham/usage", "", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
 	account := auth.Account{ID: "codex.json", Type: auth.Codex, FilePath: path}
@@ -313,7 +313,7 @@ func TestCodexCredits429MarksSampleRateLimited(t *testing.T) {
 // cache honors the provider cooldown instead of the 60s interval.
 func TestMetaProbe429MarksSampleRateLimited(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot {
 		return &meta.UsageSnapshot{
 			WindowUsedPercent: 10, WindowResetsAt: time.Now().Add(time.Hour), WindowDurationMins: 300,

@@ -287,7 +287,7 @@ func newTestEnv(t *testing.T, codexHandler, claudeHandler, tokenHandler http.Han
 		t.Cleanup(env.tokens.Close)
 	}
 
-	env.tracker = NewTracker()
+	env.tracker = NewTracker(t.TempDir(), time.Now)
 	env.tracker.SetMetaProbe(func(string) meta.ProbeOutcome { return meta.ProbeOutcome{} })
 	env.tracker.SetBaseURLs(
 		serverURL(env.codex),
@@ -706,7 +706,7 @@ func TestUpdateMetaAccountsReconcilesCachedSample(t *testing.T) {
 	}
 	probes := 0
 	t.Setenv("HOME", t.TempDir())
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot { return snapshot })
 	tracker.SetMetaProbe(func(string) meta.ProbeOutcome { probes++; return meta.ProbeOutcome{Recorded: true} })
 	account := auth.Account{ID: "m1", Email: "m@x.com", Type: auth.Meta}

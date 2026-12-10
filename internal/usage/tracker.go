@@ -22,7 +22,6 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
-	"github.com/nikships/droidproxy-omarchy/internal/paths"
 )
 
 const (
@@ -78,7 +77,8 @@ type Tracker struct {
 }
 
 // NewTracker creates a tracker with the default HTTP client and endpoints.
-func NewTracker() *Tracker {
+// Its usage polling cache lives in dataDir and is timed by now.
+func NewTracker(dataDir string, now func() time.Time) *Tracker {
 	return &Tracker{
 		client:              &http.Client{Timeout: requestTimeout},
 		codexUsageURL:       codexUsageEndpoint,
@@ -89,7 +89,7 @@ func NewTracker() *Tracker {
 		grokToken:           grok.AccessToken,
 		metaSnapshots:       func(accountID string) *meta.UsageSnapshot { return meta.SharedUsageStore().Snapshot(accountID) },
 		probeMeta:           func(accountID string) meta.ProbeOutcome { return meta.NewUsageProber().Probe(accountID, false) },
-		cache: newUsageCache(filepath.Join(paths.DataDir(), "usage-cache.json"), time.Now, func() time.Duration {
+		cache: newUsageCache(filepath.Join(dataDir, "usage-cache.json"), now, func() time.Duration {
 			return time.Duration(rand.Int64N(int64(30 * time.Second)))
 		}),
 		retryWait: time.Sleep,
