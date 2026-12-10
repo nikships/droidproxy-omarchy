@@ -19,8 +19,8 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/paths"
 )
 
-// fakeUsageAPI serves Codex usage and banked resets plus Grok billing, and
-// counts the Codex usage reads per access token.
+// fakeUsageAPI serves Codex usage and banked resets, Claude usage, and Grok
+// billing, and counts the Codex and Claude usage reads per access token.
 type fakeUsageAPI struct {
 	server *httptest.Server
 
@@ -28,11 +28,12 @@ type fakeUsageAPI struct {
 	reads   map[string]int
 	used    map[string]int
 	failing map[string]bool
+	status  map[string]int
 }
 
 func newFakeUsageAPI(t *testing.T) *fakeUsageAPI {
 	t.Helper()
-	api := &fakeUsageAPI{reads: map[string]int{}, used: map[string]int{}, failing: map[string]bool{}}
+	api := &fakeUsageAPI{reads: map[string]int{}, used: map[string]int{}, failing: map[string]bool{}, status: map[string]int{}}
 	token := func(r *http.Request) string { return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/wham/usage", func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +56,17 @@ func newFakeUsageAPI(t *testing.T) *fakeUsageAPI {
 		api.mu.Unlock()
 		_, _ = w.Write([]byte(`{"code":"reset"}`))
 	})
+	mux.HandleFunc("/claude", func(w http.ResponseWriter, r *http.Request) {
+		api.mu.Lock()
+		api.reads[token(r)]++
+		status := api.status[token(r)]
+		api.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":25.0,"resets_at":"2030-01-01T00:00:00Z"}}`))
+	})
 	mux.HandleFunc("/grok/billing", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"config":{"creditUsagePercent":20,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2030-01-08T00:00:00Z"}}}`))
 	})
@@ -72,6 +84,13 @@ func (api *fakeUsageAPI) readsOf(token string) int {
 func (api *fakeUsageAPI) set(token string, used int, failing bool) {
 	api.mu.Lock()
 	api.used[token], api.failing[token] = used, failing
+	api.mu.Unlock()
+}
+
+// setStatus makes Claude usage reads with token answer status (0 = 200).
+func (api *fakeUsageAPI) setStatus(token string, status int) {
+	api.mu.Lock()
+	api.status[token] = status
 	api.mu.Unlock()
 }
 
@@ -300,5 +319,52 @@ func TestUsageCardsFollowAccountAndProviderSwitches(t *testing.T) {
 	}
 	if status, body := endpoint("provider=grok"); status != http.StatusOK || !strings.Contains(body, `"id": "grok-cli.json"`) {
 		t.Fatalf("endpoint with grok on = %d %s", status, body)
+	}
+}
+
+// writeClaudeAccount writes the Claude auth file name whose access token is
+// token.
+func writeClaudeAccount(t *testing.T, name, token string) {
+	t.Helper()
+	writeAuthFile(t, name, map[string]any{
+		"type": "claude", "email": token + "@example.com", "access_token": token,
+		"expired": time.Now().Add(24 * time.Hour).UTC().Format("2006-01-02T15:04:05Z"),
+	})
+}
+
+func TestUsageRefreshButtonSkipsPollingAllowance(t *testing.T) {
+	client, _, api := startUsageDaemon(t)
+	writeClaudeAccount(t, "claude-c.json", "c")
+	stateWhen(t, client, 10*time.Second, func(s control.State) bool { return cardLoaded(s, "claude", "claude-c.json") }, "claude usage card")
+	if got := api.readsOf("c"); got != 1 {
+		t.Fatalf("usage reads after adding the account = %d, want 1", got)
+	}
+
+	if res := callOK(t, client, "usage.refresh", nil); !res.OK {
+		t.Fatalf("usage.refresh = %+v", res)
+	}
+	waitFor(t, 5*time.Second, func() bool { return api.readsOf("c") == 2 }, "Refresh to refetch inside the 300s polling allowance")
+}
+
+func TestUsageRefreshButtonKeepsRateLimitBackoff(t *testing.T) {
+	client, _, api := startUsageDaemon(t)
+	api.setStatus("c", http.StatusTooManyRequests)
+	writeClaudeAccount(t, "claude-c.json", "c")
+	rateLimited := func(s control.State) bool {
+		card, ok := usageCard(s, "claude", "claude-c.json")
+		return ok && !card.Loading && card.Error == "Claude usage API returned 429"
+	}
+	stateWhen(t, client, 10*time.Second, rateLimited, "rate-limited claude card")
+
+	api.setStatus("c", 0)
+	if res := callOK(t, client, "usage.refresh", nil); !res.OK {
+		t.Fatalf("usage.refresh = %+v", res)
+	}
+	st := stateWhen(t, client, 10*time.Second, func(s control.State) bool { return !s.Usage.Refreshing }, "usage refresh to settle")
+	if !rateLimited(st) {
+		t.Fatalf("claude card after Refresh = %+v, want the 429 kept", st.Usage.Accounts)
+	}
+	if got := api.readsOf("c"); got != 1 {
+		t.Fatalf("usage reads = %d, want 1: Refresh broke the rate-limit backoff", got)
 	}
 }

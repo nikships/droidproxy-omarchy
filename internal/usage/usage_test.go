@@ -254,6 +254,8 @@ type testEnv struct {
 	tokens  *httptest.Server
 	tracker *Tracker
 	home    string
+	clock   *testClock
+	timer   *manualTimer
 }
 
 func writeAccountFile(t *testing.T, dir, name string, content map[string]any) string {
@@ -271,7 +273,7 @@ func writeAccountFile(t *testing.T, dir, name string, content map[string]any) st
 
 func newTestEnv(t *testing.T, codexHandler, claudeHandler, tokenHandler http.HandlerFunc) *testEnv {
 	t.Helper()
-	env := &testEnv{home: t.TempDir()}
+	env := &testEnv{home: t.TempDir(), clock: &testClock{date: time.Now()}, timer: &manualTimer{}}
 	t.Setenv("HOME", env.home)
 
 	if codexHandler != nil {
@@ -287,7 +289,8 @@ func newTestEnv(t *testing.T, codexHandler, claudeHandler, tokenHandler http.Han
 		t.Cleanup(env.tokens.Close)
 	}
 
-	env.tracker = NewTracker(t.TempDir(), time.Now)
+	env.tracker = NewTracker(t.TempDir(), env.clock.now)
+	env.tracker.after = env.timer.after
 	env.tracker.SetMetaProbe(func(string) meta.ProbeOutcome { return meta.ProbeOutcome{} })
 	env.tracker.SetBaseURLs(
 		serverURL(env.codex),
@@ -854,11 +857,20 @@ func hasGoodClaudeWindows(accounts []AccountUsage) bool {
 // error until someone presses Refresh.
 func TestUnreachableUsageRecoversWithoutAnotherRefresh(t *testing.T) {
 	env, account, calls := newOfflineClaudeEnv(t, 2)
-	env.tracker.retryWait = func(time.Duration) {}
 
 	env.tracker.SetAccounts([]auth.Account{account})
 
-	waitFor(t, func() bool { return hasGoodClaudeWindows(env.tracker.Accounts()) })
+	var waits []time.Duration
+	for range 2 {
+		waits = append(waits, env.pendingWake(t).wait)
+		env.wake(t)
+	}
+	if !hasGoodClaudeWindows(env.tracker.Accounts()) {
+		t.Fatalf("accounts after two retries = %+v", env.tracker.Accounts())
+	}
+	if waits[0] != 5*time.Second || waits[1] != 10*time.Second {
+		t.Fatalf("retry waits = %v, want [5s 10s]", waits)
+	}
 	if calls.Load() != 1 {
 		t.Fatalf("usage endpoint reached %d times, want 1", calls.Load())
 	}
@@ -866,9 +878,6 @@ func TestUnreachableUsageRecoversWithoutAnotherRefresh(t *testing.T) {
 
 func TestRefreshAfterUnreachableFailureRefetches(t *testing.T) {
 	env, account, calls := newOfflineClaudeEnv(t, 1)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	env.tracker.retryWait = func(time.Duration) { <-release }
 
 	env.tracker.SetAccounts([]auth.Account{account})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
