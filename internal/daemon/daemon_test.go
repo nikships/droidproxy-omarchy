@@ -118,6 +118,14 @@ func (f *fakeDesktop) runCalls() []string {
 // feed. Nothing real is touched.
 func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 	t.Helper()
+	client, desk, _ := startDaemon(t)
+	return client, desk
+}
+
+// startDaemon is startTestDaemon that also returns the running Daemon, for
+// tests that point its usage tracker at fake servers.
+func startDaemon(t *testing.T) (*control.Client, *fakeDesktop, *Daemon) {
+	t.Helper()
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -180,7 +188,11 @@ func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 	backend.PgrepPath, backend.PkillPath = "/bin/true", "/bin/true"
 	t.Cleanup(func() { backend.PgrepPath, backend.PkillPath = oldPgrep, oldPkill })
 	oldFactory := proxyFactory
-	proxyFactory = func(*Daemon) proxyServer { return &fakeProxy{} }
+	var daemon *Daemon
+	proxyFactory = func(d *Daemon) proxyServer {
+		daemon = d
+		return &fakeProxy{}
+	}
 	t.Cleanup(func() { proxyFactory = oldFactory })
 	events.Reset()
 	t.Cleanup(events.Reset)
@@ -202,7 +214,7 @@ func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 		_, err := client.State()
 		return err == nil
 	}, "daemon control API to come up")
-	return client, desk
+	return client, desk, daemon
 }
 
 func waitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
