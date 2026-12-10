@@ -557,3 +557,32 @@ func TestReservationKeepsBudgetAcrossRestart(t *testing.T) {
 		t.Fatalf("calls after restart = %d, want 0 (reservation honored)", calls.Load())
 	}
 }
+
+// A request that never reached the provider costs no quota: it keeps the
+// last good sample on screen and leaves the budget open for the next read.
+func TestUnreachableFailureKeepsSampleAndDoesNotSpendBudget(t *testing.T) {
+	clock := newTestClock()
+	cache := newUsageCache("", clock.now, noJitter)
+	account := cacheAccount("claude.json", auth.Claude)
+	cache.usage(account, func() AccountUsage { return cacheSample(account, clock.now()) })
+	clock.advance(claudeUsageInterval)
+
+	var calls atomic.Int32
+	offline := func() AccountUsage {
+		calls.Add(1)
+		usage := failedAccount(account, "Could not connect to the server.")
+		usage.Unreachable = true
+		return usage
+	}
+	got := cache.usage(account, offline)
+	if got.Error == "" || len(got.Windows) != 1 {
+		t.Fatalf("offline read = %+v, want the error over the last good windows", got)
+	}
+	if next := cache.entries[cache.keyFor(account)].NextAttemptAt; !next.Equal(clock.now()) {
+		t.Fatalf("NextAttemptAt = %v, want now (%v)", next, clock.now())
+	}
+	cache.usage(account, offline)
+	if calls.Load() != 2 {
+		t.Fatalf("fetches = %d, want 2 (no budget spent while offline)", calls.Load())
+	}
+}

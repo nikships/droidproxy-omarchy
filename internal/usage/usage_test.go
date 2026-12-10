@@ -3,6 +3,7 @@ package usage
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -766,5 +767,73 @@ func TestHasShortWindowFollowsTheAccountPayload(t *testing.T) {
 	// No windows: the payload said nothing.
 	if has, known := (AccountUsage{}).HasShortWindow(); has || known {
 		t.Fatalf("empty: HasShortWindow = (%v, %v), want (false, false)", has, known)
+	}
+}
+
+// offlineTransport fails the first n requests the way a machine without
+// network does: name resolution fails, so no connection is ever made.
+type offlineTransport struct {
+	failures atomic.Int32
+}
+
+func (o *offlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if o.failures.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "server misbehaving", Name: r.URL.Hostname(), Server: "127.0.0.53:53"}}
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func newOfflineClaudeEnv(t *testing.T, failures int32) (*testEnv, auth.Account, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	env := newTestEnv(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":25.0,"resets_at":"2030-01-01T00:00:00Z"}}`))
+	}, nil)
+	path := writeAccountFile(t, env.home, "claude-a@b.com.json", map[string]any{
+		"type": "claude", "email": "a@b.com", "access_token": "tok",
+		"expired": time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05Z"),
+	})
+	transport := &offlineTransport{}
+	transport.failures.Store(failures)
+	env.tracker.SetClient(&http.Client{Transport: transport})
+	return env, auth.Account{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Claude, FilePath: path}, &calls
+}
+
+func hasGoodClaudeWindows(accounts []AccountUsage) bool {
+	return len(accounts) == 1 && accounts[0].Error == "" && !accounts[0].Loading &&
+		len(accounts[0].Windows) == 1 && accounts[0].Windows[0].Title == "5-hour"
+}
+
+// A daemon that starts before the network is up must not keep the startup
+// error until someone presses Refresh.
+func TestUnreachableUsageRecoversWithoutAnotherRefresh(t *testing.T) {
+	env, account, calls := newOfflineClaudeEnv(t, 2)
+	env.tracker.retryWait = func(time.Duration) {}
+
+	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+
+	waitFor(t, func() bool { return hasGoodClaudeWindows(env.tracker.Accounts()) })
+	if calls.Load() != 1 {
+		t.Fatalf("usage endpoint reached %d times, want 1", calls.Load())
+	}
+}
+
+func TestRefreshAfterUnreachableFailureRefetches(t *testing.T) {
+	env, account, calls := newOfflineClaudeEnv(t, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	env.tracker.retryWait = func(time.Duration) { <-release }
+
+	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
+	if got := env.tracker.Accounts(); len(got) != 1 || got[0].Error != "A server with the specified hostname could not be found." {
+		t.Fatalf("accounts while offline = %+v", got)
+	}
+
+	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+	waitFor(t, func() bool { return hasGoodClaudeWindows(env.tracker.Accounts()) })
+	if calls.Load() != 1 {
+		t.Fatalf("usage endpoint reached %d times, want 1", calls.Load())
 	}
 }
