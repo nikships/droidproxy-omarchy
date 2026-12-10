@@ -219,7 +219,7 @@ func (c *usageCache) finishLocked(key string, account auth.Account, result Accou
 	if result.RetryAfter != nil && result.RetryAfter.After(next) {
 		next = *result.RetryAfter
 	}
-	if result.LocalFailure {
+	if result.LocalFailure || result.Unreachable {
 		next = c.now()
 	}
 
