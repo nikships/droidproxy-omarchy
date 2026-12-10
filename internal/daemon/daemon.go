@@ -135,7 +135,7 @@ func (d *Daemon) run() error {
 	d.journal = journal.New(paths.JournalDir(), paths.AuthDir(), prefs.RequestJournal)
 	d.proxy = proxyFactory(d)
 
-	d.usage = usage.NewTracker()
+	d.usage = usage.NewTracker(paths.DataDir(), time.Now)
 	d.usage.SetOnChange(d.notifyStateChanged)
 
 	d.updater = updater.New(updater.Options{

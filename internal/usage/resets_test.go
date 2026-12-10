@@ -70,7 +70,7 @@ func TestRedeemCodexResetConsumesSoonestCredit(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs(srv.URL+"/wham/usage", "", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
 	account := auth.Account{ID: "codex.json", Type: auth.Codex, FilePath: path}
@@ -97,7 +97,7 @@ func TestRedeemClaudeResetPostsGrantClaim(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs("", srv.URL+"/api/oauth/usage", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "organization_uuid": "org-1"})
 	account := auth.Account{ID: "claude.json", Type: auth.Claude, FilePath: path}
@@ -135,8 +135,7 @@ func TestRedeemClaudeResetUsesDistinctKeyPerRedemption(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	t.Setenv("HOME", t.TempDir())
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs("", srv.URL+"/api/oauth/usage", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "organization_uuid": "org-1"})
 	account := auth.Account{ID: "claude.json", Type: auth.Claude, FilePath: path}
@@ -174,8 +173,7 @@ func TestRedeemResetInvalidatesCachedUsage(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	t.Setenv("HOME", t.TempDir())
-	tracker := NewTracker()
+	tracker := NewTracker(t.TempDir(), time.Now)
 	tracker.SetBaseURLs(srv.URL+"/wham/usage", "", "")
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
 	account := auth.Account{ID: "codex.json", Type: auth.Codex, FilePath: path}
