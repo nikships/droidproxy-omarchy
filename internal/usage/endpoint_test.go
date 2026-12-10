@@ -113,20 +113,19 @@ func TestServeEndpointFiltersAccountsAndListsAvailableOnes(t *testing.T) {
 	path := writeAccountFile(t, env.home, "codex-a@b.com.json", map[string]any{
 		"type": "codex", "email": "a@b.com", "access_token": "codex-token",
 	})
-	accounts := map[auth.ServiceType][]auth.Account{
-		auth.Codex: {{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path}},
-	}
+	env.tracker.SetAccounts([]auth.Account{{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path}})
+	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
-	status, body := env.tracker.ServeEndpoint(EndpointFilter{Provider: "codex", Account: "A@B.com"}, accounts, time.Now())
+	status, body := env.tracker.ServeEndpoint(EndpointFilter{Provider: "codex", Account: "A@B.com"}, time.Now())
 	if status != 200 || !strings.Contains(string(body), `"remaining_percent": 90`) {
 		t.Fatalf("status %d body %s", status, body)
 	}
-	env.tracker.ServeEndpoint(EndpointFilter{}, accounts, time.Now())
+	env.tracker.ServeEndpoint(EndpointFilter{}, time.Now())
 	if calls.Load() != 1 {
-		t.Fatalf("usage API calls = %d, want 1 (the second read shares the 15s budget)", calls.Load())
+		t.Fatalf("usage API calls = %d, want 1 (endpoint reads share the panel's 15s budget)", calls.Load())
 	}
 
-	status, body = env.tracker.ServeEndpoint(EndpointFilter{Provider: "claude"}, accounts, time.Now())
+	status, body = env.tracker.ServeEndpoint(EndpointFilter{Provider: "claude"}, time.Now())
 	if status != 404 || !strings.Contains(string(body), `"id": "codex-a@b.com.json"`) {
 		t.Fatalf("status %d body %s", status, body)
 	}

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nikships/droidproxy-omarchy/internal/auth"
 	"github.com/nikships/droidproxy-omarchy/internal/backend"
 	"github.com/nikships/droidproxy-omarchy/internal/control"
 	"github.com/nikships/droidproxy-omarchy/internal/desktop"
@@ -118,6 +117,14 @@ func (f *fakeDesktop) runCalls() []string {
 // feed. Nothing real is touched.
 func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 	t.Helper()
+	client, desk, _ := startDaemon(t)
+	return client, desk
+}
+
+// startDaemon is startTestDaemon that also returns the running Daemon, for
+// tests that point its usage tracker at fake servers.
+func startDaemon(t *testing.T) (*control.Client, *fakeDesktop, *Daemon) {
+	t.Helper()
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -180,7 +187,11 @@ func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 	backend.PgrepPath, backend.PkillPath = "/bin/true", "/bin/true"
 	t.Cleanup(func() { backend.PgrepPath, backend.PkillPath = oldPgrep, oldPkill })
 	oldFactory := proxyFactory
-	proxyFactory = func(*Daemon) proxyServer { return &fakeProxy{} }
+	var daemon *Daemon
+	proxyFactory = func(d *Daemon) proxyServer {
+		daemon = d
+		return &fakeProxy{}
+	}
 	t.Cleanup(func() { proxyFactory = oldFactory })
 	events.Reset()
 	t.Cleanup(events.Reset)
@@ -202,7 +213,7 @@ func startTestDaemon(t *testing.T) (*control.Client, *fakeDesktop) {
 		_, err := client.State()
 		return err == nil
 	}, "daemon control API to come up")
-	return client, desk
+	return client, desk, daemon
 }
 
 func waitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
@@ -494,41 +505,4 @@ func TestDaemonUpdateCheck(t *testing.T) {
 	}
 	stateWhen(t, client, 15*time.Second, func(s control.State) bool { return s.Update.State == control.UpdateUpToDate },
 		"update check to finish")
-}
-
-// A refreshable account whose access token expires and is later renewed
-// in place must change the usage signature: IsExpired() is false on both
-// sides (the token can refresh), so IDs alone would skip the refresh and
-// leave the expiry error card up.
-func TestProviderUsageSignatureChangesOnTokenRenewal(t *testing.T) {
-	past := time.Now().Add(-time.Hour)
-	future := time.Now().Add(time.Hour)
-	expired := []auth.Account{{ID: "codex-a.json", Type: auth.Codex, Expired: &past, CanRefresh: true}}
-	renewed := []auth.Account{{ID: "codex-a.json", Type: auth.Codex, Expired: &future, CanRefresh: true}}
-
-	if providerUsageSignature(auth.Codex, expired) == providerUsageSignature(auth.Codex, renewed) {
-		t.Fatal("signature must change when an expired access token is renewed")
-	}
-	if providerUsageSignature(auth.Codex, renewed) != providerUsageSignature(auth.Codex, renewed) {
-		t.Fatal("signature must be stable for unchanged accounts")
-	}
-	// Unrefreshable expiry still excludes the account entirely.
-	dead := []auth.Account{{ID: "codex-a.json", Type: auth.Codex, Expired: &past, CanRefresh: false}}
-	if got := providerUsageSignature(auth.Codex, dead); got != "" {
-		t.Fatalf("signature for unrefreshable expired account = %q, want empty", got)
-	}
-}
-
-// A re-login rewrites the credential file in place under the same ID and
-// expiry state, so only the file's write time tells the new credential from
-// the old one. The signature must change, or the old error card stays up.
-func TestProviderUsageSignatureChangesWhenCredentialIsRewritten(t *testing.T) {
-	future := time.Now().Add(time.Hour)
-	written := time.Now().Add(-time.Hour)
-	old := []auth.Account{{ID: "claude-a.json", Type: auth.Claude, Expired: &future, CanRefresh: true, CredentialModTime: written}}
-	relogged := []auth.Account{{ID: "claude-a.json", Type: auth.Claude, Expired: &future, CanRefresh: true, CredentialModTime: written.Add(time.Hour)}}
-
-	if providerUsageSignature(auth.Claude, old) == providerUsageSignature(auth.Claude, relogged) {
-		t.Fatal("signature must change when the credential file is rewritten")
-	}
 }

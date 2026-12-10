@@ -226,10 +226,10 @@ func TestRefreshHonorsClaudeRetryAfterOnManualRefresh(t *testing.T) {
 	})
 	account := auth.Account{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Claude, FilePath: path}
 
-	for range 2 {
-		env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
-		waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
-	}
+	env.tracker.SetAccounts([]auth.Account{account})
+	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
+	env.tracker.Refresh()
+	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 	if calls.Load() != 1 {
 		t.Fatalf("usage API calls = %d, want 1", calls.Load())
 	}

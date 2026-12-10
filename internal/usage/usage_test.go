@@ -342,7 +342,7 @@ func TestRefreshFetchesCodexUsageAndSortsResults(t *testing.T) {
 	env.tracker.SetOnChange(func() { changes.Add(1) })
 
 	codex := auth.Account{ID: filepath.Base(codexPath), Email: "a@b.com", Type: auth.Codex, FilePath: codexPath}
-	env.tracker.Refresh([]auth.Account{codex}, nil, nil, nil)
+	env.tracker.SetAccounts([]auth.Account{codex})
 
 	if !env.tracker.IsRefreshing() {
 		t.Fatal("expected refreshing state")
@@ -373,20 +373,55 @@ func TestRefreshFetchesCodexUsageAndSortsResults(t *testing.T) {
 	}
 }
 
-func TestRefreshClearsSnapshotWhenNoEligibleAccounts(t *testing.T) {
-	env := newTestEnv(t, nil, nil, nil)
+func TestSetAccountsRefreshesOnlyWhenUsageAccountsChange(t *testing.T) {
+	var calls atomic.Int32
+	env := newTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/rate-limit-reset-credits") {
+			_, _ = w.Write([]byte(`{"credits":[]}`))
+			return
+		}
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"rate_limit":{"primary_window":{"used_percent":10}}}`))
+	}, nil, nil)
+	path := writeAccountFile(t, env.home, "codex-a@b.com.json", map[string]any{
+		"type": "codex", "email": "a@b.com", "access_token": "tok", "refresh_token": "rt",
+	})
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	account := auth.Account{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path, CanRefresh: true, CredentialModTime: past}
+	kimi := auth.Account{ID: "kimi.json", Email: "k@x.com", Type: auth.Kimi}
+	var changes atomic.Int32
+	env.tracker.SetOnChange(func() { changes.Add(1) })
+	settle := func() { waitFor(t, func() bool { return !env.tracker.IsRefreshing() }) }
 
-	disabled := auth.Account{ID: "x", Email: "a@b.com", Type: auth.Codex, Disabled: true}
-	expiredAt := time.Now().Add(-time.Hour)
-	expired := auth.Account{ID: "y", Email: "c@d.com", Type: auth.Codex, Expired: &expiredAt}
-
-	env.tracker.Refresh([]auth.Account{disabled, expired}, nil, nil, nil)
-
-	if env.tracker.IsRefreshing() {
-		t.Fatal("unexpected refreshing state")
+	stale := account
+	stale.Expired = &past
+	env.tracker.SetAccounts([]auth.Account{stale})
+	settle()
+	if calls.Load() != 0 {
+		t.Fatalf("usage API calls with an expired access token = %d, want 0", calls.Load())
 	}
-	if accounts := env.tracker.Accounts(); len(accounts) != 0 {
-		t.Fatalf("accounts = %v", accounts)
+
+	before := changes.Load()
+	env.tracker.SetAccounts([]auth.Account{stale, kimi})
+	if changes.Load() != before || env.tracker.IsRefreshing() {
+		t.Fatal("an account without usage refreshed the usage cards")
+	}
+
+	// CLIProxyAPI renewed the token: same file write time, unexpired token.
+	renewed := account
+	renewed.Expired = &future
+	env.tracker.SetAccounts([]auth.Account{renewed, kimi})
+	settle()
+	if got := env.tracker.Accounts(); calls.Load() != 1 || len(got) != 1 || got[0].Error != "" {
+		t.Fatalf("after renewal: calls = %d, accounts = %+v", calls.Load(), got)
+	}
+
+	disabled := renewed
+	disabled.Disabled = true
+	dead := auth.Account{ID: "codex-dead.json", Type: auth.Codex, Expired: &past}
+	env.tracker.SetAccounts([]auth.Account{disabled, dead})
+	if env.tracker.IsRefreshing() || len(env.tracker.Accounts()) != 0 {
+		t.Fatalf("disabled and unrefreshable accounts must clear the cards: %+v", env.tracker.Accounts())
 	}
 }
 
@@ -402,7 +437,7 @@ func TestRefreshSkipsCodexRequestWhileAccessTokenIsExpired(t *testing.T) {
 	expiredAt := time.Now().Add(-time.Hour)
 	account := auth.Account{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path, Expired: &expiredAt, CanRefresh: true}
 
-	env.tracker.Refresh([]auth.Account{account}, nil, nil, nil)
+	env.tracker.SetAccounts([]auth.Account{account})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	accounts := env.tracker.Accounts()
@@ -418,7 +453,7 @@ func TestRefreshReportsMissingAccessToken(t *testing.T) {
 	env := newTestEnv(t, nil, nil, nil)
 	path := writeAccountFile(t, env.home, "codex-a@b.com.json", map[string]any{"type": "codex", "email": "a@b.com"})
 
-	env.tracker.Refresh([]auth.Account{{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path}}, nil, nil, nil)
+	env.tracker.SetAccounts([]auth.Account{{ID: filepath.Base(path), Email: "a@b.com", Type: auth.Codex, FilePath: path}})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	accounts := env.tracker.Accounts()
@@ -465,9 +500,9 @@ func TestRefreshClaudeWithExpiredTokenRefreshesAndRetriesOn401(t *testing.T) {
 		"expired": time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05Z"),
 	})
 
-	env.tracker.Refresh(nil, []auth.Account{{
+	env.tracker.SetAccounts([]auth.Account{{
 		ID: filepath.Base(claudePath), Email: "a@b.com", Type: auth.Claude, FilePath: claudePath,
-	}}, nil, nil)
+	}})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	accounts := env.tracker.Accounts()
@@ -516,9 +551,9 @@ func TestRefreshClaudeReportsUsageAPIStatus(t *testing.T) {
 		"expired": time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05Z"),
 	})
 
-	env.tracker.Refresh(nil, []auth.Account{{
+	env.tracker.SetAccounts([]auth.Account{{
 		ID: filepath.Base(path), Email: "a@b.com", Type: auth.Claude, FilePath: path,
-	}}, nil, nil)
+	}})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	accounts := env.tracker.Accounts()
@@ -606,7 +641,7 @@ func TestRefreshMetaReadsLocalStore(t *testing.T) {
 	})
 	var probed sync.Map
 	env.tracker.SetMetaProbe(func(accountID string) meta.ProbeOutcome { probed.Store(accountID, true); return meta.ProbeOutcome{} })
-	env.tracker.Refresh(nil, nil, nil, []auth.Account{
+	env.tracker.SetAccounts([]auth.Account{
 		{ID: "meta-1", Email: "m@x.com", Type: auth.Meta},
 		{ID: "meta-2", Email: "n@x.com", Type: auth.Meta},
 	})
@@ -658,9 +693,9 @@ func TestRefreshGrokUsesBearerAndParsesWindow(t *testing.T) {
 		"type": "grok-cli", "access": "a", "refresh": "r", "expires": float64(time.Now().Add(time.Hour).UnixMilli()),
 	})
 
-	env.tracker.Refresh(nil, nil, []auth.Account{
+	env.tracker.SetAccounts([]auth.Account{
 		{ID: "grok-cli.json", Email: "g@x.com", Type: auth.Grok, FilePath: grokPath},
-	}, nil)
+	})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	accounts := env.tracker.Accounts()
@@ -678,7 +713,7 @@ func TestRefreshGrokUsesBearerAndParsesWindow(t *testing.T) {
 func TestUpdateMetaAccountsOnlyTouchesMeta(t *testing.T) {
 	env := newTestEnv(t, nil, nil, nil)
 	env.tracker.SetMetaSnapshots(func(accountID string) *meta.UsageSnapshot { return nil })
-	env.tracker.Refresh(nil, nil, nil, []auth.Account{{ID: "m1", Email: "m@x.com", Type: auth.Meta}})
+	env.tracker.SetAccounts([]auth.Account{{ID: "m1", Email: "m@x.com", Type: auth.Meta}})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 
 	observed := time.Now().Add(-time.Minute).Round(time.Second)
@@ -692,7 +727,7 @@ func TestUpdateMetaAccountsOnlyTouchesMeta(t *testing.T) {
 		t.Error("a live Meta update must read the store without probing")
 		return meta.ProbeOutcome{}
 	})
-	env.tracker.UpdateMetaAccounts([]auth.Account{{ID: "m1", Email: "m@x.com", Type: auth.Meta}})
+	env.tracker.UpdateMetaAccounts()
 	accounts := env.tracker.Accounts()
 	if len(accounts) != 1 || accounts[0].Error != "" || len(accounts[0].Windows) != 2 {
 		t.Fatalf("accounts = %+v", accounts)
@@ -704,30 +739,41 @@ func TestUpdateMetaAccountsReconcilesCachedSample(t *testing.T) {
 		WindowUsedPercent: 10, WindowResetsAt: time.Now().Add(time.Hour), WindowDurationMins: 300,
 		WeeklyUsedPercent: 20, WeeklyResetsAt: time.Now().Add(24 * time.Hour), ObservedAt: time.Now(),
 	}
-	probes := 0
-	tracker := NewTracker(t.TempDir(), time.Now)
-	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot { return snapshot })
-	tracker.SetMetaProbe(func(string) meta.ProbeOutcome { probes++; return meta.ProbeOutcome{Recorded: true} })
-	account := auth.Account{ID: "m1", Email: "m@x.com", Type: auth.Meta}
+	var mu sync.Mutex
+	var probes atomic.Int32
+	env := newTestEnv(t, nil, nil, nil)
+	tracker := env.tracker
+	tracker.SetMetaSnapshots(func(string) *meta.UsageSnapshot {
+		mu.Lock()
+		defer mu.Unlock()
+		return snapshot
+	})
+	tracker.SetMetaProbe(func(string) meta.ProbeOutcome { probes.Add(1); return meta.ProbeOutcome{Recorded: true} })
+	settle := func() { waitFor(t, func() bool { return !tracker.IsRefreshing() }) }
 
-	first := tracker.fetch([]auth.Account{account})
-	if len(first) != 1 || first[0].Error != "" || probes != 1 {
-		t.Fatalf("first fetch = %+v, probes = %d", first, probes)
+	tracker.SetAccounts([]auth.Account{{ID: "m1", Email: "m@x.com", Type: auth.Meta}})
+	settle()
+	if first := tracker.Accounts(); len(first) != 1 || first[0].Error != "" || probes.Load() != 1 {
+		t.Fatalf("first refresh = %+v, probes = %d", first, probes.Load())
 	}
 
 	// Live traffic observes a much newer sample inside the cache interval.
+	mu.Lock()
 	snapshot = &meta.UsageSnapshot{
 		WindowUsedPercent: 90, WindowResetsAt: time.Now().Add(time.Hour), WindowDurationMins: 300,
 		WeeklyUsedPercent: 80, WeeklyResetsAt: time.Now().Add(24 * time.Hour), ObservedAt: time.Now(),
 	}
-	tracker.UpdateMetaAccounts([]auth.Account{account})
+	mu.Unlock()
+	tracker.UpdateMetaAccounts()
 
-	second := tracker.fetch([]auth.Account{account})
+	tracker.Refresh()
+	settle()
+	second := tracker.Accounts()
 	if len(second) != 1 || len(second[0].Windows) == 0 || second[0].Windows[0].UsedPercent == nil || *second[0].Windows[0].UsedPercent != 90 {
-		t.Fatalf("second fetch = %+v, want the live 90%% sample, not the cached 10%%", second)
+		t.Fatalf("second refresh = %+v, want the live 90%% sample, not the cached 10%%", second)
 	}
-	if probes != 1 {
-		t.Fatalf("probes = %d, want the probe budget untouched by reconciliation", probes)
+	if probes.Load() != 1 {
+		t.Fatalf("probes = %d, want the probe budget untouched by reconciliation", probes.Load())
 	}
 }
 
@@ -810,7 +856,7 @@ func TestUnreachableUsageRecoversWithoutAnotherRefresh(t *testing.T) {
 	env, account, calls := newOfflineClaudeEnv(t, 2)
 	env.tracker.retryWait = func(time.Duration) {}
 
-	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+	env.tracker.SetAccounts([]auth.Account{account})
 
 	waitFor(t, func() bool { return hasGoodClaudeWindows(env.tracker.Accounts()) })
 	if calls.Load() != 1 {
@@ -824,13 +870,13 @@ func TestRefreshAfterUnreachableFailureRefetches(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	env.tracker.retryWait = func(time.Duration) { <-release }
 
-	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+	env.tracker.SetAccounts([]auth.Account{account})
 	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
 	if got := env.tracker.Accounts(); len(got) != 1 || got[0].Error != "A server with the specified hostname could not be found." {
 		t.Fatalf("accounts while offline = %+v", got)
 	}
 
-	env.tracker.Refresh(nil, []auth.Account{account}, nil, nil)
+	env.tracker.Refresh()
 	waitFor(t, func() bool { return hasGoodClaudeWindows(env.tracker.Accounts()) })
 	if calls.Load() != 1 {
 		t.Fatalf("usage endpoint reached %d times, want 1", calls.Load())

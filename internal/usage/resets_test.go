@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,18 @@ func writeAuthFile(t *testing.T, fields map[string]any) string {
 	return path
 }
 
+// redeem makes account the tracker's only account and redeems a reset for
+// it, waiting out the usage refreshes around the redemption.
+func redeem(t *testing.T, tracker *Tracker, account auth.Account) (string, bool) {
+	t.Helper()
+	settle := func() { waitFor(t, func() bool { return !tracker.IsRefreshing() }) }
+	tracker.SetAccounts([]auth.Account{account})
+	settle()
+	message, ok := tracker.RedeemReset(account.Type, account.ID)
+	settle()
+	return message, ok
+}
+
 func TestRedeemCodexResetConsumesSoonestCredit(t *testing.T) {
 	var consumed map[string]any
 	mux := http.NewServeMux()
@@ -75,7 +88,7 @@ func TestRedeemCodexResetConsumesSoonestCredit(t *testing.T) {
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
 	account := auth.Account{ID: "codex.json", Type: auth.Codex, FilePath: path}
 
-	message, ok := tracker.RedeemReset(account)
+	message, ok := redeem(t, tracker, account)
 	if !ok {
 		t.Fatalf("redeem failed: %s", message)
 	}
@@ -102,7 +115,7 @@ func TestRedeemClaudeResetPostsGrantClaim(t *testing.T) {
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "organization_uuid": "org-1"})
 	account := auth.Account{ID: "claude.json", Type: auth.Claude, FilePath: path}
 
-	message, ok := tracker.RedeemReset(account)
+	message, ok := redeem(t, tracker, account)
 	if !ok {
 		t.Fatalf("redeem failed: %s", message)
 	}
@@ -141,7 +154,7 @@ func TestRedeemClaudeResetUsesDistinctKeyPerRedemption(t *testing.T) {
 	account := auth.Account{ID: "claude.json", Type: auth.Claude, FilePath: path}
 
 	for i := 0; i < 2; i++ {
-		if message, ok := tracker.RedeemReset(account); !ok {
+		if message, ok := redeem(t, tracker, account); !ok {
 			t.Fatalf("redeem %d failed: %s", i, message)
 		}
 	}
@@ -154,12 +167,11 @@ func TestRedeemClaudeResetUsesDistinctKeyPerRedemption(t *testing.T) {
 }
 
 func TestRedeemResetInvalidatesCachedUsage(t *testing.T) {
-	usageHits := 0
+	var usageHits atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/wham/usage", func(w http.ResponseWriter, r *http.Request) {
-		usageHits++
 		used := 90
-		if usageHits > 1 {
+		if usageHits.Add(1) > 1 {
 			used = 10
 		}
 		_, _ = w.Write([]byte(`{"rate_limit":{"primary_window":{"used_percent":` + strconv.Itoa(used) + `,"limit_window_seconds":18000},"secondary_window":{"used_percent":50,"limit_window_seconds":604800}}}`))
@@ -178,18 +190,20 @@ func TestRedeemResetInvalidatesCachedUsage(t *testing.T) {
 	path := writeAuthFile(t, map[string]any{"access_token": "tok", "account_id": "acct-1"})
 	account := auth.Account{ID: "codex.json", Type: auth.Codex, FilePath: path}
 
-	first := tracker.fetch([]auth.Account{account})
-	if len(first) != 1 || first[0].Error != "" || usageHits != 1 {
-		t.Fatalf("first fetch = %+v, hits = %d", first, usageHits)
+	tracker.SetAccounts([]auth.Account{account})
+	waitFor(t, func() bool { return !tracker.IsRefreshing() })
+	if first := tracker.Accounts(); len(first) != 1 || first[0].Error != "" || usageHits.Load() != 1 {
+		t.Fatalf("first refresh = %+v, hits = %d", first, usageHits.Load())
 	}
-	if message, ok := tracker.RedeemReset(account); !ok {
+	if message, ok := tracker.RedeemReset(auth.Codex, account.ID); !ok {
 		t.Fatalf("redeem failed: %s", message)
 	}
-	second := tracker.fetch([]auth.Account{account})
-	if usageHits != 2 {
-		t.Fatalf("usage hits = %d, want a refetch after redemption despite the polling budget", usageHits)
+	waitFor(t, func() bool { return !tracker.IsRefreshing() })
+	second := tracker.Accounts()
+	if usageHits.Load() != 2 {
+		t.Fatalf("usage hits = %d, want a refetch after redemption despite the polling budget", usageHits.Load())
 	}
 	if len(second) != 1 || len(second[0].Windows) == 0 || second[0].Windows[0].UsedPercent == nil || *second[0].Windows[0].UsedPercent != 10 {
-		t.Fatalf("second fetch = %+v, want post-reset sample", second)
+		t.Fatalf("second refresh = %+v, want post-reset sample", second)
 	}
 }

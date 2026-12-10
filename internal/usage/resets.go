@@ -195,10 +195,23 @@ func parseClaudeResetCredits(data []byte, now time.Time) *ResetCredits {
 	return next
 }
 
-// RedeemReset spends one banked reset for the account and returns a
-// user-facing message. It never runs on its own; callers gate it behind an
-// explicit user confirmation.
-func (t *Tracker) RedeemReset(account auth.Account) (string, bool) {
+// RedeemReset spends one banked reset for a stored account, refreshes usage
+// once it is spent, and returns a user-facing message. It never runs on its
+// own; callers gate it behind an explicit user confirmation.
+func (t *Tracker) RedeemReset(st auth.ServiceType, accountID string) (string, bool) {
+	for _, account := range shown(t.storedAccounts()) {
+		if account.Type == st && account.ID == accountID {
+			message, ok := t.redeemReset(account)
+			if ok {
+				t.Refresh()
+			}
+			return message, ok
+		}
+	}
+	return "Unknown account.", false
+}
+
+func (t *Tracker) redeemReset(account auth.Account) (string, bool) {
 	var message string
 	var ok bool
 	switch account.Type {
