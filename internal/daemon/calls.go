@@ -209,7 +209,7 @@ func (d *Daemon) Call(ctx context.Context, method string, params json.RawMessage
 		return control.OK(message).WithTitle(authResultTitle)
 
 	case "usage.refresh":
-		d.usage.Refresh()
+		d.usage.RefreshNow()
 		return control.OK("")
 
 	case "usage.redeemReset":
