@@ -61,23 +61,23 @@ Open `~/.factory/settings.json` and add the following to the `customModels` arra
       "provider": "anthropic"
     },
     {
-      "model": "claude-opus-5-5",
-      "id": "custom:droidproxy:opus-5-5",
+      "model": "claude-opus-5-6",
+      "id": "custom:droidproxy:opus-5-6",
       "index": 1,
       "baseUrl": "http://localhost:8317",
       "apiKey": "dummy-not-used",
-      "displayName": "DroidProxy: Opus 5.5",
+      "displayName": "DroidProxy: Opus 5.6",
       "maxOutputTokens": 128000,
       "noImageSupport": false,
       "provider": "anthropic"
     },
     {
-      "model": "claude-sonnet-5-5",
-      "id": "custom:droidproxy:sonnet-5-5",
+      "model": "claude-sonnet-5-6",
+      "id": "custom:droidproxy:sonnet-5-6",
       "index": 2,
       "baseUrl": "http://localhost:8317",
       "apiKey": "dummy-not-used",
-      "displayName": "DroidProxy: Sonnet 5.5",
+      "displayName": "DroidProxy: Sonnet 5.6",
       "maxOutputTokens": 128000,
       "noImageSupport": false,
       "provider": "anthropic"
@@ -162,8 +162,8 @@ Use the standard Claude, Codex, Antigravity, and Kimi model aliases in the `mode
 Reasoning effort is selected per session in Droid CLI's model picker. DroidProxy registers each model with its native reasoning levels, preserves the selected value, and lets CLIProxyAPI translate it to the upstream provider format. Supported levels per model:
 
 - Fable 5.2: `low`, `medium`, `high`, `xhigh`, or `max`
-- Opus 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
-- Sonnet 5.5, Haiku 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
+- Opus 5.6: `low`, `medium`, `high`, `xhigh`, or `max`
+- Sonnet 5.6, Haiku 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
 - GPT 6 Astra, GPT 6.1 Sol, GPT 6.1 Terra, GPT 6 Luna: `low`, `medium`, `high`, `xhigh`, or `max`
 - Gemini 4 Argon (Antigravity): `low`, `medium`, or `high`
 - Gemini 3.8 Flash (Antigravity): `high`
