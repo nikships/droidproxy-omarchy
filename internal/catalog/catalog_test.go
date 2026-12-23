@@ -90,13 +90,13 @@ func TestFable52ExposesFullEffortLevels(t *testing.T) {
 	}
 }
 
-func TestOpus55ExposesFullEffortLevels(t *testing.T) {
-	opus := mustEntry(t, "custom:droidproxy:opus-5-5")
+func TestOpus56ExposesFullEffortLevels(t *testing.T) {
+	opus := mustEntry(t, "custom:droidproxy:opus-5-6")
 
-	if opus["model"] != "claude-opus-5-5" {
+	if opus["model"] != "claude-opus-5-6" {
 		t.Errorf("model = %v", opus["model"])
 	}
-	if opus["displayName"] != "DroidProxy: Opus 5.5" {
+	if opus["displayName"] != "DroidProxy: Opus 5.6" {
 		t.Errorf("displayName = %v", opus["displayName"])
 	}
 	if opus["provider"] != "anthropic" {
@@ -119,19 +119,19 @@ func TestOpus55ExposesFullEffortLevels(t *testing.T) {
 
 func TestApplyWritesOnlyLatestOpusAndFableForClaudeProvider(t *testing.T) {
 	// Apply/Re-apply serializes every enabled definition via SettingsModels;
-	// Claude OAuth writes only the latest Opus (5.5) and Fable (5.2).
+	// Claude OAuth writes only the latest Opus (5.6) and Fable (5.2).
 	claudeIDs := idsOf(SettingsModels(func(key string) bool { return key == "claude" }))
-	if !claudeIDs["custom:droidproxy:opus-5-5"] || !claudeIDs["custom:droidproxy:fable-5-2"] {
+	if !claudeIDs["custom:droidproxy:opus-5-6"] || !claudeIDs["custom:droidproxy:fable-5-2"] {
 		t.Fatalf("missing current Claude models: %v", claudeIDs)
 	}
-	for _, retired := range []string{"opus-5", "opus-4-8", "fable-5", "fable-5-1"} {
+	for _, retired := range []string{"opus-5", "opus-4-8", "opus-5-5", "fable-5", "fable-5-1"} {
 		if claudeIDs["custom:droidproxy:"+retired] {
 			t.Errorf("retired model %s still registered", retired)
 		}
 	}
 
-	opus := mustEntry(t, "custom:droidproxy:opus-5-5")
-	if opus["model"] != "claude-opus-5-5" || opus["displayName"] != "DroidProxy: Opus 5.5" {
+	opus := mustEntry(t, "custom:droidproxy:opus-5-6")
+	if opus["model"] != "claude-opus-5-6" || opus["displayName"] != "DroidProxy: Opus 5.6" {
 		t.Errorf("opus entry = %v / %v", opus["model"], opus["displayName"])
 	}
 }
@@ -155,15 +155,15 @@ func TestJunieExposesOnlyOpus55AndSol61(t *testing.T) {
 	assertStringSlice(t, sol["supportedReasoningEfforts"], []string{"low", "medium", "high", "xhigh", "max"})
 }
 
-func TestSonnet55UsesNativeModelIDAndExposesFullLevels(t *testing.T) {
-	sonnet := mustEntry(t, "custom:droidproxy:sonnet-5-5")
-	for _, retired := range []string{"sonnet-5", "junie-claude-sonnet-5-5"} {
+func TestSonnet56UsesNativeModelIDAndExposesFullLevels(t *testing.T) {
+	sonnet := mustEntry(t, "custom:droidproxy:sonnet-5-6")
+	for _, retired := range []string{"sonnet-5", "sonnet-5-5", "junie-claude-sonnet-5-5"} {
 		if settingsEntry(t, "custom:droidproxy:"+retired) != nil {
 			t.Errorf("retired model %s still registered", retired)
 		}
 	}
 
-	if sonnet["model"] != "claude-sonnet-5-5" || sonnet["displayName"] != "DroidProxy: Sonnet 5.5" {
+	if sonnet["model"] != "claude-sonnet-5-6" || sonnet["displayName"] != "DroidProxy: Sonnet 5.6" {
 		t.Errorf("sonnet entry = %v / %v", sonnet["model"], sonnet["displayName"])
 	}
 	if sonnet["enableThinking"] != true {

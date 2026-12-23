@@ -223,13 +223,13 @@ func Definitions() []ModelDefinition {
 			Levels: claudeAdvancedLevels(), DefaultLevelValue: "xhigh",
 		},
 		{
-			BaseModel: "claude-opus-5-5", IDSlug: "opus-5-5", DisplayName: "Opus 5.5",
+			BaseModel: "claude-opus-5-6", IDSlug: "opus-5-6", DisplayName: "Opus 5.6",
 			MaxOutputTokens: 128000, Provider: "anthropic", ProviderKey: "claude",
 			BaseURL: "http://localhost:8317", Kind: KindClaudeAdaptive,
 			Levels: claudeAdvancedLevels(), DefaultLevelValue: "xhigh",
 		},
 		{
-			BaseModel: "claude-sonnet-5-5", IDSlug: "sonnet-5-5", DisplayName: "Sonnet 5.5",
+			BaseModel: "claude-sonnet-5-6", IDSlug: "sonnet-5-6", DisplayName: "Sonnet 5.6",
 			MaxOutputTokens: 128000, Provider: "anthropic", ProviderKey: "claude",
 			BaseURL: "http://localhost:8317", Kind: KindClaudeAdaptive,
 			Levels: claudeAdvancedLevels(), DefaultLevelValue: "xhigh",
