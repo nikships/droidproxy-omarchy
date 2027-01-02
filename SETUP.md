@@ -8,13 +8,13 @@
 
 From a terminal you can do the same with `droidproxy login <provider>` (for example `droidproxy login claude`).
 
-For **Grok 4.7** and **Grok 4.7 Fast** (SuperGrok / X Premium+ OAuth):
+For **Grok 4.7**, **Grok 4.7 Fast**, and **Grok 5 Beta** (SuperGrok / X Premium+ OAuth):
 
 1. Connect **Grok** in Settings (device-code browser login)
-2. Click **Apply** / **Re-apply** under Factory models (registers `custom:droidproxy:grok-4.7` and `custom:droidproxy:grok-4.7-build-fast`)
-3. In Droid, `/model` → **DroidProxy: Grok 4.7** or **DroidProxy: Grok 4.7 Fast**
+2. Click **Apply** / **Re-apply** under Factory models (registers `custom:droidproxy:grok-4.7`, `custom:droidproxy:grok-4.7-build-fast`, and `custom:droidproxy:grok-5-beta`)
+3. In Droid, `/model` → **DroidProxy: Grok 4.7**, **DroidProxy: Grok 4.7 Fast**, or **DroidProxy: Grok 5 Beta**
 
-Grok 4.7 and Grok 4.7 Fast (`grok-4.7-build-fast`, the same model on faster infrastructure) are both forwarded to `cli-chat-proxy.grok.com` with `x-grok-model-override`, so usage counts as Grok Build rather than X API. The public xAI API does not serve the fast id.
+Grok 4.7, Grok 4.7 Fast (`grok-4.7-build-fast`, the same model on faster infrastructure), and Grok 5 Beta (`grok-5-beta`) are all forwarded to `cli-chat-proxy.grok.com` with `x-grok-model-override`, so usage counts as Grok Build rather than X API. The public xAI API does not serve the fast id, and Grok 5 Beta public API access is limited to selected enterprise teams. SuperGrok accounts without Grok Build beta access get a clear error instead of a silent failure.
 
 Apply also removes retired ids, including the old Cursor models (`cursor-composer-2.5`, `cursor-grok-4.6`, `cursor-grok-4.5`, `cursor-small`, `cursor-grok-4.6-fast`) and `grok-4.5` / `grok-4.6`, from `~/.factory/settings.json`.
 

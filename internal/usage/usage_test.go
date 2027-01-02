@@ -674,10 +674,12 @@ func TestRefreshMetaReadsLocalStore(t *testing.T) {
 }
 
 func TestRefreshGrokUsesBearerAndParsesWindow(t *testing.T) {
-	var gotAuth, gotTokenAuth string
+	var gotAuth, gotTokenAuth, gotClientVersion, gotClientID string
 	grokServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotTokenAuth = r.Header.Get("X-XAI-Token-Auth")
+		gotClientVersion = r.Header.Get("x-grok-client-version")
+		gotClientID = r.Header.Get("x-grok-client-identifier")
 		_, _ = w.Write([]byte(`{"config":{"creditUsagePercent":20,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2030-01-08T00:00:00Z"}}}`))
 	}))
 	t.Cleanup(grokServer.Close)
@@ -710,6 +712,9 @@ func TestRefreshGrokUsesBearerAndParsesWindow(t *testing.T) {
 	}
 	if gotAuth != "Bearer grok-bearer" || gotTokenAuth != "xai-grok-cli" {
 		t.Fatalf("auth headers = %q %q", gotAuth, gotTokenAuth)
+	}
+	if gotClientVersion != grok.BuildProxyClientVersion || gotClientID != "grok-shell" {
+		t.Fatalf("client headers = %q %q", gotClientVersion, gotClientID)
 	}
 }
 

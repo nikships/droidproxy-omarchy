@@ -22,7 +22,8 @@ import (
 // credential storage compatible with the auth manager's auth-directory scan.
 //
 // Uses the public Grok CLI OAuth client (token_endpoint_auth_method: none) so
-// the proxy can call api.x.ai with a bearer token instead of an XAI_API_KEY.
+// the proxy can call cli-chat-proxy.grok.com (chat) or api.x.ai (Grok Imagine)
+// with a bearer token instead of an XAI_API_KEY.
 
 const (
 	// ClientID is the public OAuth client id used by the Grok CLI. Not a
@@ -34,11 +35,16 @@ const (
 	// APIHost is the public xAI API host. Bills as X API usage, so only Grok
 	// Imagine uses it.
 	APIHost = "api.x.ai"
-	// BuildProxyHost is the Grok Build chat proxy. Serves grok-4.7 and
-	// grok-4.7-build-fast and bills them as Grok Build usage. Routing uses
-	// x-grok-model-override; the JSON model field is the same id.
+	// BuildProxyHost is the Grok Build chat proxy. Serves every Grok
+	// chat/Responses model (grok-4.7, grok-4.7-build-fast, grok-5-beta, …) and
+	// bills them as Grok Build usage. x-grok-model-override is the
+	// authoritative model selector at the proxy (the JSON model field alone
+	// is not enough); both fields use the same id.
 	BuildProxyHost = "cli-chat-proxy.grok.com"
 	FastModelID    = "grok-4.7-build-fast"
+	// BetaModelID is SuperGrok / Grok Build beta. Public api.x.ai /
+	// api.grok.com access is limited to selected enterprise teams.
+	BetaModelID = "grok-5-beta"
 	// BuildProxyClientVersion must be sent: the Build proxy rejects requests
 	// that omit it ("version (none) is outdated").
 	BuildProxyClientVersion = "1.0.40"
@@ -309,22 +315,32 @@ func UpstreamHost(model string) string {
 	return APIHost
 }
 
-// UpstreamAuthHeaders are the headers the Build proxy requires. Empty for
-// api.x.ai.
+// BuildProxyClientHeaders are identification headers the Build proxy requires
+// on every request (chat and billing). Empty for api.x.ai.
+func BuildProxyClientHeaders() [][2]string {
+	return [][2]string{
+		{"X-XAI-Token-Auth", "xai-grok-cli"},
+		{"x-grok-client-version", BuildProxyClientVersion},
+		{"x-grok-client-identifier", "grok-shell"},
+	}
+}
+
+// UpstreamAuthHeaders are the headers the Build proxy requires for inference.
+// Empty for api.x.ai. Always includes x-grok-model-override when the model id
+// is a single HTTP header value: grok-4.7-build-fast and grok-5-beta are not
+// served by the public API, and the proxy uses the override as the cluster
+// key even for ids the public API does know (grok-4.7).
 func UpstreamAuthHeaders(model string) [][2]string {
 	if !usesBuildProxy(model) {
 		return nil
 	}
-	headers := [][2]string{{"X-XAI-Token-Auth", "xai-grok-cli"}}
+	headers := BuildProxyClientHeaders()
 	// The model id comes from the client's JSON body and is written into a raw
 	// HTTP header line, so a CR/LF in it would inject headers.
 	if model != "" && !strings.ContainsAny(model, "\r\n") {
-		headers = append(headers, [2]string{"x-grok-model-override", model})
+		headers = append([][2]string{headers[0], {"x-grok-model-override", model}}, headers[1:]...)
 	}
-	return append(headers,
-		[2]string{"x-grok-client-version", BuildProxyClientVersion},
-		[2]string{"x-grok-client-identifier", "grok-shell"},
-	)
+	return headers
 }
 
 // NormalizeUpstreamPath normalizes a client path to /v1/... for api.x.ai,

@@ -44,10 +44,10 @@ droidproxy uninstall --purge  # also removes DroidProxy's settings
 ## Features
 
 - **One-click OAuth auth** -- Claude Code, Codex, and Antigravity login from Settings, with credential monitoring and automatic OAuth token refresh. Multiple accounts per provider, with per-account enable/disable.
-- **Grok and Meta Muse** -- Device-code sign-in for SuperGrok / X Premium+ (Grok 4.7 and Grok 4.7 Fast) and Meta Muse (Muse Wonder 1.0 and Muse Wonder Full 1.0, with Contributor mode).
+- **Grok and Meta Muse** -- Device-code sign-in for SuperGrok / X Premium+ (Grok 4.7, Grok 4.7 Fast, and Grok 5 Beta) and Meta Muse (Muse Wonder 1.0 and Muse Wonder Full 1.0, with Contributor mode).
 - **Kimi and Junie** -- Moonshot Kimi K3.1 Pro, K3.1 Pro Highspeed, and K3, plus Junie Opus 5.5 and Sol 6.1 through a JetBrains AI subscription (API key pasted in the panel).
 - **Every model, every reasoning level** -- Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5, GPT 6 Astra, GPT 6.1 Sol, GPT 6.1 Terra, GPT 6 Luna, Gemini 4 Argon, Gemini 4 Carbon, Gemini 4 Hydrogen, Gemini 3.8 Flash, Kimi K3.1 Pro, and more — registered as Factory custom models with their full set of native reasoning levels. Pick the effort per session in Droid's model selector.
-- **Fast Mode** -- Optional `service_tier=priority` for GPT 6 Astra, GPT 6.1 Sol, GPT 6.1 Terra, and GPT 6 Luna. Grok 4.7 Fast is a separate SuperGrok model (`grok-4.7-build-fast`).
+- **Fast Mode** -- Optional `service_tier=priority` for GPT 6 Astra, GPT 6.1 Sol, GPT 6.1 Terra, and GPT 6 Luna. Grok 4.7 Fast is a separate SuperGrok model (`grok-4.7-build-fast`). Grok 5 Beta (`grok-5-beta`) is a separate SuperGrok / Grok Build beta model.
 - **Account failover** -- Round-robin by default, or sequential failover that rides one account until its quota runs out.
 - **Usage tracking** -- Claude, Codex, Grok, and Meta Muse OAuth quota windows (5-hour + weekly) as quota bars in the bar panel, just like the Mac app. Click a quota row to copy a `curl` for that account's live quota (`GET /droidproxy/usage` on the proxy port), so an agent can check its own quota before it runs out.
 - **Auto-start daily** -- Optional per-provider time for Claude, Codex, and Meta Muse: DroidProxy sends one tiny request per account then, so the 5-hour window is already underway when you start work and resets sooner in your day. Accounts on weekly-only plans (no 5-hour window) don't show it.

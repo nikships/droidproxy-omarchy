@@ -47,6 +47,10 @@ func SanitizeRequestBody(body []byte) []byte {
 
 	changed := false
 
+	if remapGrok5ReasoningEffort(root) {
+		changed = true
+	}
+
 	if tools, ok := root["tools"].([]any); ok {
 		sanitizedTools, toolsChanged := SanitizeToolsArray(tools)
 		if toolsChanged {
@@ -394,6 +398,49 @@ func customToolCallArgumentsJSON(value any, toolName string) string {
 
 func emptyToolParameters() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{}}
+}
+
+// Grok 5 Beta accepts low / medium / high / max. Droid's Codex-style picker
+// still emits xhigh when the session inherited Grok 4.7 levels or a user
+// picked it before re-applying Factory models.
+func remapGrok5ReasoningEffort(root map[string]any) bool {
+	model, _ := root["model"].(string)
+	if model != BetaModelID {
+		return false
+	}
+	changed := false
+	if effort, ok := root["reasoning_effort"].(string); ok {
+		if mapped := mapGrok5Effort(effort); mapped != effort {
+			root["reasoning_effort"] = mapped
+			changed = true
+		}
+	}
+	if reasoning, ok := root["reasoning"].(map[string]any); ok {
+		if effort, ok := reasoning["effort"].(string); ok {
+			if mapped := mapGrok5Effort(effort); mapped != effort {
+				reasoning["effort"] = mapped
+				root["reasoning"] = reasoning
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// MapGrok5Effort maps Droid / OpenAI effort names onto Grok 5's native set.
+func MapGrok5Effort(value string) string {
+	return mapGrok5Effort(value)
+}
+
+func mapGrok5Effort(value string) string {
+	switch strings.ToLower(value) {
+	case "xhigh":
+		return "max"
+	case "none", "minimal", "off", "disabled":
+		return "low"
+	default:
+		return value
+	}
 }
 
 // --- shared JSON helpers (used by the other Grok transform files) ---
