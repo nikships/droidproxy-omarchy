@@ -56,6 +56,13 @@ func TestLeavesUnrelated400Unchanged(t *testing.T) {
 	}
 }
 
+func TestLeavesValidation400ThatNamesGrok5BetaUnchanged(t *testing.T) {
+	raw := httpResponse(400, `{"error":{"message":"A parameter is unsupported for grok-5-beta"}}`)
+	if got := RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"); !bytes.Equal(got, raw) {
+		t.Errorf("rewrote validation 400 that names grok-5-beta: %s", got)
+	}
+}
+
 func TestRewrites400WhenBodySaysModelNotFound(t *testing.T) {
 	raw := httpResponse(400, `{"error":{"code":"model_not_found","message":"unknown model"}}`)
 	body := httpBody(RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"))

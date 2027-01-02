@@ -16,7 +16,7 @@ var accessDeniedStatuses = map[int]struct{}{
 var accessDeniedNeedles = []string{
 	"not found", "does not exist", "no access", "not available",
 	"unknown model", "model_not_found", "permission", "forbidden",
-	"not authorized", "not entitled", "not enabled", "beta",
+	"not authorized", "not entitled", "not enabled",
 	"not allowed", "unsupported model", "invalid model",
 }
 
@@ -47,8 +47,10 @@ func RewriteAccessErrorHTTPResponse(raw []byte, model string) []byte {
 	if utf8.Valid(body) {
 		bodyText = string(body)
 	}
-	mentionsBeta := strings.Contains(strings.ToLower(bodyText), strings.ToLower(BetaModelID))
-	if parsed.statusCode != 403 && !mentionsBeta && !LooksLikeMissingAccess(bodyText) {
+	// 403 on grok-5-beta is treated as missing beta access. Other error
+	// statuses need an access-denial phrase, not just the model id in the
+	// body (a 400 can name grok-5-beta while describing a validation error).
+	if parsed.statusCode != 403 && !LooksLikeMissingAccess(bodyText) {
 		return raw
 	}
 
