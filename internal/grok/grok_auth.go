@@ -35,15 +35,18 @@ const (
 	// APIHost is the public xAI API host. Bills as X API usage, so only Grok
 	// Imagine uses it.
 	APIHost = "api.x.ai"
-	// BuildProxyHost is the Grok Build chat proxy. Serves every Grok
-	// chat/Responses model (grok-4.7, grok-4.7-build-fast, grok-5-beta, …) and
-	// bills them as Grok Build usage. x-grok-model-override is the
+	// BuildProxyHost is the Grok Build chat proxy. Every Grok chat/Responses
+	// model (grok-4.7, grok-4.7-build-fast, grok-5-beta, …) is sent here and
+	// billed as Grok Build usage. x-grok-model-override is the
 	// authoritative model selector at the proxy (the JSON model field alone
 	// is not enough); both fields use the same id.
 	BuildProxyHost = "cli-chat-proxy.grok.com"
 	FastModelID    = "grok-4.7-build-fast"
-	// BetaModelID is SuperGrok / Grok Build beta. Public api.x.ai /
-	// api.grok.com access is limited to selected enterprise teams.
+	// BetaModelID is the Grok 5 Beta id from the API and Grok Build docs.
+	// Public api.x.ai / api.grok.com access is limited to selected enterprise
+	// teams. Grok Build grants the beta on its own service, and the Build
+	// proxy has answered 404 for an account that has it there (see
+	// tools/grok-probe.md).
 	BetaModelID = "grok-5-beta"
 	// BuildProxyClientVersion must be sent: the Build proxy rejects requests
 	// that omit it ("version (none) is outdated").
@@ -327,7 +330,7 @@ func BuildProxyClientHeaders() [][2]string {
 
 // UpstreamAuthHeaders are the headers the Build proxy requires for inference.
 // Empty for api.x.ai. Always includes x-grok-model-override when the model id
-// is a single HTTP header value: grok-4.7-build-fast and grok-5-beta are not
+// is a single HTTP header value: grok-4.7-build-fast is not
 // served by the public API, and the proxy uses the override as the cluster
 // key even for ids the public API does know (grok-4.7).
 func UpstreamAuthHeaders(model string) [][2]string {

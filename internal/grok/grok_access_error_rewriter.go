@@ -1,13 +1,19 @@
 package grok
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
 
-// MissingBetaAccessMessage is shown when SuperGrok OAuth is connected but the
-// account has not been granted Grok 5 Beta.
-const MissingBetaAccessMessage = "This Grok account does not have Grok 5 Beta access. xAI currently grants grok-5-beta only to accounts in the Grok Build beta (it draws from the weekly SuperGrok pool). Use DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast, or wait until your account is granted the beta."
+// RefusalGuidance follows the upstream text when Grok 5 Beta is refused. The
+// same 404 covers an unknown model id and a team without access, and the Grok
+// Build app grants the beta on a separate service, so it does not claim the
+// account lacks access.
+const RefusalGuidance = "DroidProxy reaches Grok through xAI's SuperGrok chat proxy. That proxy may not offer Grok 5 Beta to this sign-in, even when the model works for you in Grok Build, which uses a separate service by default. You can switch to DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast."
+
+// maxUpstreamDetailLength caps the upstream text copied into error.message.
+const maxUpstreamDetailLength = 600
 
 var accessDeniedStatuses = map[int]struct{}{
 	400: {}, 403: {}, 404: {}, 422: {},
@@ -49,7 +55,7 @@ func RewriteAccessErrorHTTPResponse(raw []byte, model string) []byte {
 	if utf8.Valid(body) {
 		bodyText = string(body)
 	}
-	// 403 on grok-5-beta is treated as missing beta access. 401 is left
+	// Any 403 on grok-5-beta is treated as a refusal. 401 is left
 	// alone (expired token). 400/404/422 need a model-entitlement phrase,
 	// not just the model id in the body.
 	if parsed.statusCode != 403 && !LooksLikeMissingAccess(bodyText) {
@@ -97,7 +103,7 @@ func LooksLikeMissingAccess(body string) bool {
 func rewrittenAccessErrorJSON(original string, status int) string {
 	payload := map[string]any{
 		"error": map[string]any{
-			"message": MissingBetaAccessMessage,
+			"message": refusalMessage(original, status),
 			"type":    "invalid_request_error",
 			"code":    "model_not_found",
 			"param":   "model",
@@ -111,7 +117,44 @@ func rewrittenAccessErrorJSON(original string, status int) string {
 	}
 	out, ok := marshalJSONCompact(payload)
 	if !ok {
-		return `{"error":{"message":"` + MissingBetaAccessMessage + `","code":"model_not_found"}}`
+		return `{"error":{"message":"` + RefusalGuidance + `","code":"model_not_found"}}`
 	}
 	return out
+}
+
+// refusalMessage puts the upstream text first: Droid shows only error.message.
+func refusalMessage(original string, status int) string {
+	prefix := fmt.Sprintf("Grok 5 Beta is unavailable through DroidProxy (HTTP %d)", status)
+	detail := upstreamDetail(original)
+	if detail == "" {
+		return prefix + ". " + RefusalGuidance
+	}
+	ending := "."
+	for _, mark := range []string{".", "!", "?", "…"} {
+		if strings.HasSuffix(detail, mark) {
+			ending = ""
+			break
+		}
+	}
+	return prefix + ". Upstream said: " + detail + ending + " " + RefusalGuidance
+}
+
+// upstreamDetail returns readable text from {"error":"…"},
+// {"error":{"message":"…"}}, {"message":"…"}, or a plain-text body, on one line.
+func upstreamDetail(original string) string {
+	text := original
+	if obj := decodeJSONMap([]byte(original)); obj != nil {
+		nested, _ := obj["error"].(map[string]any)
+		for _, candidate := range []any{obj["error"], nested["message"], obj["message"], obj["detail"], obj["msg"]} {
+			if found, ok := candidate.(string); ok && strings.TrimSpace(found) != "" {
+				text = found
+				break
+			}
+		}
+	}
+	collapsed := strings.Join(strings.Fields(text), " ")
+	if runes := []rune(collapsed); len(runes) > maxUpstreamDetailLength {
+		return string(runes[:maxUpstreamDetailLength]) + "…"
+	}
+	return collapsed
 }

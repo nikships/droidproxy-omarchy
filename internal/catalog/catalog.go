@@ -110,8 +110,9 @@ func (d ModelDefinition) SettingsEntry() map[string]any {
 // cli-chat-proxy.grok.com (GrokAuth.fastModelID in the macOS app).
 const GrokFastModelID = "grok-4.7-build-fast"
 
-// GrokBetaModelID is SuperGrok / Grok Build beta (GrokAuth.betaModelID in the
-// macOS app). Public api.x.ai / api.grok.com access is enterprise-gated.
+// GrokBetaModelID is Grok 5 Beta (GrokAuth.betaModelID in the macOS app).
+// Public api.x.ai / api.grok.com access is enterprise-gated, and
+// cli-chat-proxy may refuse it even for accounts with the beta in Grok Build.
 const GrokBetaModelID = "grok-5-beta"
 
 func grok5Levels() []ThinkingLevel {
