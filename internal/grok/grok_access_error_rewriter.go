@@ -10,14 +10,13 @@ import (
 const MissingBetaAccessMessage = "This Grok account does not have Grok 5 Beta access. xAI currently grants grok-5-beta only to accounts in the Grok Build beta (it draws from the weekly SuperGrok pool). Use DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast, or wait until your account is granted the beta."
 
 var accessDeniedStatuses = map[int]struct{}{
-	400: {}, 401: {}, 403: {}, 404: {}, 422: {},
+	400: {}, 403: {}, 404: {}, 422: {},
 }
 
 var accessDeniedNeedles = []string{
 	"not found", "does not exist", "no access", "not available",
-	"unknown model", "model_not_found", "permission", "forbidden",
-	"not authorized", "not entitled", "not enabled",
-	"not allowed", "unsupported model", "invalid model",
+	"unknown model", "model_not_found", "not entitled", "not enabled",
+	"unsupported model", "invalid model",
 }
 
 // RewriteAccessErrorHTTPResponse rewrites a complete HTTP error for
@@ -47,9 +46,9 @@ func RewriteAccessErrorHTTPResponse(raw []byte, model string) []byte {
 	if utf8.Valid(body) {
 		bodyText = string(body)
 	}
-	// 403 on grok-5-beta is treated as missing beta access. Other error
-	// statuses need an access-denial phrase, not just the model id in the
-	// body (a 400 can name grok-5-beta while describing a validation error).
+	// 403 on grok-5-beta is treated as missing beta access. 401 is left
+	// alone (expired token). 400/404/422 need a model-entitlement phrase,
+	// not just the model id in the body.
 	if parsed.statusCode != 403 && !LooksLikeMissingAccess(bodyText) {
 		return raw
 	}
