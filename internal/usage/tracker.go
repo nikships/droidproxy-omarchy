@@ -22,6 +22,7 @@ import (
 
 	"github.com/nikships/droidproxy-omarchy/internal/auth"
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
 	"github.com/nikships/droidproxy-omarchy/internal/prefs"
@@ -29,6 +30,9 @@ import (
 
 const (
 	requestTimeout = 15 * time.Second
+	// The Grok Build gateway makes two upstream calls in a row, each with
+	// its own 10 second limit.
+	grokBuildRequestTimeout = 25 * time.Second
 
 	unreachableRetryStart = 5 * time.Second
 	unreachableRetryMax   = time.Minute
@@ -70,6 +74,9 @@ type Tracker struct {
 	// grokToken resolves the SuperGrok bearer. Defaults to grok.AccessToken;
 	// tests inject a stub so no refresh is attempted.
 	grokToken func() (string, *grok.AuthError)
+	// grokBuildGateway starts or returns the Grok Build gateway, which reads
+	// the Grok Build account's usage.
+	grokBuildGateway func(context.Context) (grokbuild.Endpoint, error)
 	// metaSnapshots reads last-observed Meta usage. Defaults to the shared
 	// store; tests inject an in-memory stub.
 	metaSnapshots func(accountID string) *meta.UsageSnapshot
@@ -138,6 +145,13 @@ func (t *Tracker) SetAntigravityBaseURL(antigravityUsage string) {
 func (t *Tracker) SetGrokToken(fn func() (string, *grok.AuthError)) {
 	t.mu.Lock()
 	t.grokToken = fn
+	t.mu.Unlock()
+}
+
+// SetGrokBuildGateway injects the resolver for the Grok Build gateway.
+func (t *Tracker) SetGrokBuildGateway(fn func(context.Context) (grokbuild.Endpoint, error)) {
+	t.mu.Lock()
+	t.grokBuildGateway = fn
 	t.mu.Unlock()
 }
 
@@ -496,16 +510,16 @@ func sortAccountUsages(values []AccountUsage) []AccountUsage {
 
 // activeGrokAccounts mirrors the macOS tracker: the Grok bearer resolver only
 // serves the newest enabled credential file, so other Grok auth files have no
-// token source (and are not used for requests either).
+// token source (and are not used for requests either). The Grok Build
+// account serves requests alongside it.
 func activeGrokAccounts(accounts []auth.Account) []auth.Account {
-	_, activePath, ok := grok.LoadActiveCredentials()
-	if !ok {
-		return nil
+	activeFile := ""
+	if _, activePath, ok := grok.LoadActiveCredentials(); ok {
+		activeFile = filepath.Base(activePath)
 	}
-	activeFile := filepath.Base(activePath)
 	var out []auth.Account
 	for _, a := range accounts {
-		if !a.Disabled && !a.IsExpired() && a.ID == activeFile {
+		if !a.Disabled && !a.IsExpired() && (a.IsGrokBuild() || activeFile != "" && a.ID == activeFile) {
 			out = append(out, a)
 		}
 	}
@@ -633,6 +647,9 @@ func (t *Tracker) fetchJSONUsage(account auth.Account, client *http.Client, requ
 // Grok.
 
 func (t *Tracker) fetchGrokUsage(account auth.Account) AccountUsage {
+	if account.IsGrokBuild() {
+		return t.fetchGrokBuildUsage(account)
+	}
 	t.mu.Lock()
 	resolveToken := t.grokToken
 	t.mu.Unlock()
@@ -668,6 +685,51 @@ func (t *Tracker) fetchGrokUsage(account auth.Account) AccountUsage {
 		return failedResponse(account, fmt.Sprintf("Grok usage API returned %d", status), status, header)
 	}
 	windows := ParseGrokWindows(data)
+	if len(windows) == 0 {
+		return failedAccount(account, "Usage response did not include quota windows")
+	}
+	return successAccount(account, windows)
+}
+
+func (t *Tracker) fetchGrokBuildUsage(account auth.Account) AccountUsage {
+	t.mu.Lock()
+	gateway := t.grokBuildGateway
+	client := *t.client
+	t.mu.Unlock()
+	if gateway == nil {
+		return localFailure(account, "Invalid usage endpoint")
+	}
+	endpoint, err := gateway(context.Background())
+	if err != nil {
+		return localFailure(account, err.Error())
+	}
+
+	client.Timeout = grokBuildRequestTimeout
+	request, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(endpoint.Port)+"/control/usage", nil)
+	if err != nil {
+		return localFailure(account, "Invalid usage endpoint")
+	}
+	request.Header.Set("Authorization", "Bearer "+endpoint.Token)
+	request.Header.Set("Accept", "application/json")
+
+	data, status, header, err := doJSON(&client, request)
+	if err != nil {
+		return requestFailure(account, err)
+	}
+	if status != http.StatusOK {
+		var body struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(data, &body)
+		message := body.Error.Message
+		if message == "" {
+			message = fmt.Sprintf("Grok Build usage returned %d", status)
+		}
+		return failedResponse(account, message, status, header)
+	}
+	windows := parseGrokBuildWindows(data)
 	if len(windows) == 0 {
 		return failedAccount(account, "Usage response did not include quota windows")
 	}

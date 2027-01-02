@@ -21,12 +21,21 @@ type MetaStore interface {
 	Remove(id string) bool
 }
 
+// GrokBuildStore is the injection point for the Grok Build sign-in, which
+// lives outside the auth directory. Implemented by internal/grokbuild.
+type GrokBuildStore interface {
+	AuthAccount() (Account, bool)
+	SetDisabled(disabled bool) bool
+	Remove() bool
+}
+
 // Manager tracks all authenticated accounts per service type (macOS
 // AuthManager). It is safe for concurrent use.
 type Manager struct {
 	mu              sync.Mutex
 	serviceAccounts map[ServiceType][]Account
 	metaStore       MetaStore
+	grokBuildStore  GrokBuildStore
 	onChange        func()
 }
 
@@ -47,6 +56,13 @@ func emptyAccounts() map[ServiceType][]Account {
 func (m *Manager) SetMetaStore(store MetaStore) {
 	m.mu.Lock()
 	m.metaStore = store
+	m.mu.Unlock()
+}
+
+// SetGrokBuildStore injects the Grok Build sign-in store.
+func (m *Manager) SetGrokBuildStore(store GrokBuildStore) {
+	m.mu.Lock()
+	m.grokBuildStore = store
 	m.mu.Unlock()
 }
 
@@ -111,6 +127,11 @@ func (m *Manager) CheckAuthStatus() {
 	if m.metaStore != nil {
 		m.serviceAccounts[Meta] = append([]Account(nil), m.metaStore.AuthAccounts()...)
 	}
+	if m.grokBuildStore != nil {
+		if account, ok := m.grokBuildStore.AuthAccount(); ok {
+			m.serviceAccounts[Grok] = append([]Account{account}, m.serviceAccounts[Grok]...)
+		}
+	}
 	notify = m.onChange
 	m.mu.Unlock()
 
@@ -137,6 +158,24 @@ func (m *Manager) ToggleAccountDisabled(account Account) bool {
 		return updated
 	}
 
+	if account.IsGrokBuild() {
+		m.mu.Lock()
+		store := m.grokBuildStore
+		m.mu.Unlock()
+		if store == nil {
+			return false
+		}
+		if !account.Disabled && m.enabledCount(Grok) <= 1 {
+			logx.Logf("[AuthStatus] Refusing to disable last enabled account for %s", account.Type)
+			return false
+		}
+		updated := store.SetDisabled(!account.Disabled)
+		if updated {
+			m.CheckAuthStatus()
+		}
+		return updated
+	}
+
 	data, err := os.ReadFile(account.FilePath)
 	if err != nil {
 		logx.Logf("[AuthStatus] Failed to toggle disabled state: %v", err)
@@ -150,13 +189,7 @@ func (m *Manager) ToggleAccountDisabled(account Account) bool {
 
 	currentlyDisabled, _ := jsonData["disabled"].(bool)
 	if !currentlyDisabled {
-		enabledCount := 0
-		for _, a := range m.Accounts(account.Type) {
-			if !a.Disabled {
-				enabledCount++
-			}
-		}
-		if enabledCount <= 1 {
+		if m.enabledCount(account.Type) <= 1 {
 			logx.Logf("[AuthStatus] Refusing to disable last enabled account for %s", account.Type)
 			return false
 		}
@@ -179,6 +212,16 @@ func (m *Manager) ToggleAccountDisabled(account Account) bool {
 	return true
 }
 
+func (m *Manager) enabledCount(st ServiceType) int {
+	count := 0
+	for _, a := range m.Accounts(st) {
+		if !a.Disabled {
+			count++
+		}
+	}
+	return count
+}
+
 // DeleteAccount removes an account's auth file (or meta store entry).
 func (m *Manager) DeleteAccount(account Account) bool {
 	if account.Type == Meta {
@@ -189,6 +232,20 @@ func (m *Manager) DeleteAccount(account Account) bool {
 			return false
 		}
 		removed := store.Remove(account.ID)
+		if removed {
+			m.CheckAuthStatus()
+		}
+		return removed
+	}
+
+	if account.IsGrokBuild() {
+		m.mu.Lock()
+		store := m.grokBuildStore
+		m.mu.Unlock()
+		if store == nil {
+			return false
+		}
+		removed := store.Remove()
 		if removed {
 			m.CheckAuthStatus()
 		}

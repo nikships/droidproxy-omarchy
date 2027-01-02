@@ -175,7 +175,7 @@ Most errors explain themselves; these three don't:
 | Symptom | Fix |
 |---|---|
 | Connection refused | DroidProxy isn't running — tell the user to launch it |
-| 401, or 401 after a long idle | OAuth session dead — Settings → Connect Grok |
+| 401, or 401 after a long idle | OAuth session dead — Settings → Connect Grok. With **Beta features** on, choose **Use legacy SuperGrok sign-in** |
 | 403 permission / quota | Subscription tier gates API OAuth. A BYOK `XAI_API_KEY` is the only fallback |
 
 On a moderation / safety block, stop. Don't retry and don't paraphrase the

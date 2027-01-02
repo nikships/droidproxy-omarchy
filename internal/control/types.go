@@ -154,10 +154,23 @@ type MetaState struct {
 	LastError       string `json:"lastError"`
 }
 
+// Grok sign-in methods, for GrokState.Method and provider.connect's method.
+const (
+	GrokMethodBuild  = "grok-build"
+	GrokMethodLegacy = "legacy"
+)
+
+// GrokState describes the Grok sign-in in progress. The Grok Build sign-in
+// has no UserCode; VerificationURL is its browser page. The Windows app opens
+// that page itself, so it must stay in this field.
 type GrokState struct {
 	Authenticating  bool   `json:"authenticating"`
 	UserCode        string `json:"userCode"`
 	VerificationURL string `json:"verificationUrl"`
+	// Method is "grok-build" or "legacy" while signing in with Beta on, else "".
+	Method string `json:"method"`
+	// LastError is why the last Grok Build sign-in failed, until the next one.
+	LastError string `json:"lastError"`
 }
 
 type UsageState struct {

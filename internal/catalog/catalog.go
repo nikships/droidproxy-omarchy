@@ -13,6 +13,7 @@ package catalog
 import (
 	"sync"
 
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
@@ -109,10 +110,6 @@ func (d ModelDefinition) SettingsEntry() map[string]any {
 // GrokFastModelID is the SuperGrok fast model served only by
 // cli-chat-proxy.grok.com (GrokAuth.fastModelID in the macOS app).
 const GrokFastModelID = "grok-4.7-build-fast"
-
-// GrokBetaModelID is SuperGrok / Grok Build beta (GrokAuth.betaModelID in the
-// macOS app). Public api.x.ai / api.grok.com access is enterprise-gated.
-const GrokBetaModelID = "grok-5-beta"
 
 func grok5Levels() []ThinkingLevel {
 	return []ThinkingLevel{levelLow, levelMedium, levelHigh, levelMax}
@@ -343,12 +340,10 @@ func Definitions() []ModelDefinition {
 		},
 
 		// Grok OAuth (SuperGrok / X Premium+) via the Responses API;
-		// ThinkingProxy attaches the bearer. Every chat model goes to
-		// cli-chat-proxy (Grok Build billing); api.x.ai would bill as X API.
-		// The fast variant is the same model on faster infrastructure (2x
-		// price). Context window from docs.x.ai: grok-4.7=500k.
-		// grok-5-beta: 256k standard / 576k max context, 128k output,
-		// text+image input, Responses API only (docs.grok.com).
+		// ThinkingProxy attaches the bearer. Both go to cli-chat-proxy (Grok
+		// Build billing); api.x.ai would bill as X API. The fast variant is the
+		// same model on faster infrastructure (2x price). Context window from
+		// docs.x.ai: grok-4.7=500k.
 		{
 			BaseModel: "grok-4.7", IDSlug: "grok-4.7", DisplayName: "Grok 4.7",
 			MaxOutputTokens: 128000, MaxContextLimit: 500_000, Provider: "openai", ProviderKey: "grok",
@@ -361,14 +356,20 @@ func Definitions() []ModelDefinition {
 			BaseURL: "http://localhost:8317/v1", Kind: KindGrok,
 			Levels: codexLevels(), DefaultLevelValue: "xhigh",
 		},
-		{
-			BaseModel: GrokBetaModelID, IDSlug: GrokBetaModelID, DisplayName: "Grok 5 Beta",
+	}
+
+	// Grok 5 Beta is served only through the Grok Build sign-in, which needs
+	// the Beta switch. 256k standard / 576k max context, 128k output,
+	// text+image input (docs.grok.com).
+	if prefs.BetaFlag() {
+		list = append(list, ModelDefinition{
+			BaseModel: grokbuild.Grok5ModelID, IDSlug: grokbuild.Grok5ModelID, DisplayName: "Grok 5 Beta",
 			MaxOutputTokens: 128000, MaxContextLimit: 576_000, Provider: "openai", ProviderKey: "grok",
 			BaseURL: "http://localhost:8317/v1", Kind: KindGrok,
 			// xAI's native default is medium; high is the coding analog of
 			// Grok 4.7's xhigh without jumping to max.
 			Levels: grok5Levels(), DefaultLevelValue: "high",
-		},
+		})
 	}
 
 	// Muse Wonder models are only exposed with an enabled, usable key, matching

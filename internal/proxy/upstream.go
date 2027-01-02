@@ -119,7 +119,7 @@ func (p *Proxy) sendGrokUpstream(method, path, version string, headers [][2]stri
 		logx.Logf("[ThinkingProxy] Send error to %s: %v", host, err)
 		return
 	}
-	p.relayUpstreamResponse(target, client, "Grok", true, model)
+	p.relayUpstreamResponse(target, client, "Grok", true)
 }
 
 func (p *Proxy) forwardToMeta(method, path, version string, headers [][2]string, body string, client net.Conn) {
@@ -225,15 +225,15 @@ func (p *Proxy) relayMetaResponse(target, client net.Conn, accountID string) {
 	}
 }
 
-func (p *Proxy) relayUpstreamResponse(target, client net.Conn, label string, rewriteGrokNativeToolCalls bool, model string) {
+func (p *Proxy) relayUpstreamResponse(target, client net.Conn, label string, rewriteGrokNativeToolCalls bool) {
 	if rewriteGrokNativeToolCalls {
-		p.accumulateAndRewriteGrokResponse(target, client, label, model)
+		p.accumulateAndRewriteGrokResponse(target, client, label)
 		return
 	}
 	streamProxy(target, client, nil)
 }
 
-func (p *Proxy) accumulateAndRewriteGrokResponse(target, client net.Conn, label, model string) {
+func (p *Proxy) accumulateAndRewriteGrokResponse(target, client net.Conn, label string) {
 	var accumulated []byte
 	buf := make([]byte, readChunkSize)
 	for {
@@ -251,25 +251,24 @@ func (p *Proxy) accumulateAndRewriteGrokResponse(target, client net.Conn, label,
 			}
 		}
 		if err == io.EOF {
-			p.sendRewrittenGrokResponse(accumulated, client, label, model)
+			p.sendRewrittenGrokResponse(accumulated, client, label)
 			return
 		}
 		if err != nil {
 			logx.Logf("[ThinkingProxy] Receive %s response error: %v", label, err)
 			if len(accumulated) > 0 {
-				p.sendRewrittenGrokResponse(accumulated, client, label, model)
+				p.sendRewrittenGrokResponse(accumulated, client, label)
 			}
 			return
 		}
 	}
 }
 
-func (p *Proxy) sendRewrittenGrokResponse(raw []byte, client net.Conn, label, model string) {
-	afterTools := grok.RewriteHTTPResponse(raw)
-	rewritten := grok.RewriteAccessErrorHTTPResponse(afterTools, model)
+func (p *Proxy) sendRewrittenGrokResponse(raw []byte, client net.Conn, label string) {
+	rewritten := grok.RewriteHTTPResponse(raw)
 	if string(rewritten) != string(raw) {
-		logx.Debugf("REWROTE %s GROK RESPONSE (native tool markup, EndFeatureRun repair, and/or access error)", label)
-		logx.Logf("[ThinkingProxy] Rewrote %s Grok response (native tool markup, EndFeatureRun repair, and/or access error)", label)
+		logx.Debugf("REWROTE %s GROK RESPONSE (native tool markup and/or EndFeatureRun repair)", label)
+		logx.Logf("[ThinkingProxy] Rewrote %s Grok response (native tool markup and/or EndFeatureRun repair)", label)
 	}
 	if _, err := client.Write(rewritten); err != nil {
 		logx.Logf("[ThinkingProxy] Send %s rewritten response error: %v", label, err)

@@ -19,6 +19,7 @@ same on-disk formats and credential locations.
 | `OAuthUsageTracker.swift` | `internal/usage` |
 | `GrokRequestSanitizer`, `GrokNativeToolCallRewriter`, `GrokEndFeatureRunRepair` | `internal/grok` (transform files) |
 | `GrokAuth.swift` | `internal/grok` (auth files) |
+| `GrokBuild.swift` | `internal/grokbuild` (embeds `grok-build-gateway.mjs`, kept byte-identical to the macOS copy) |
 | `MetaMuseUpstream`, `MetaMuseCredentialStore`, `MetaMuseSupport` | `internal/meta` |
 | `DroidProxyModelCatalog.swift` + Factory apply logic in `SettingsView.swift` | `internal/catalog` |
 | `CopilotSupport.swift` | not ported (Copilot is out of scope on Linux) |

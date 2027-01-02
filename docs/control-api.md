@@ -118,7 +118,7 @@ All keys are always present. Strings are never `null`; use `""`.
       "help": "",                  // tooltip/help text ("" if none)
       "accounts": [
         {
-          "id": "claude-a@b.com.json",   // file name (or Meta account id)
+          "id": "claude-a@b.com.json",   // file name, Meta account id, or "grok-build"
           "displayName": "a@b.com · Personal Max",
           "email": "a@b.com",
           "expired": false,
@@ -144,8 +144,10 @@ All keys are always present. Strings are never `null`; use `""`.
   },
   "grok": {
     "authenticating": false,
-    "userCode": "",
-    "verificationUrl": ""
+    "userCode": "",                // legacy device code; "" for Grok Build
+    "verificationUrl": "",         // page to open; "" while Grok Build prepares
+    "method": "",                  // "grok-build" | "legacy" while signing in with beta on, else ""
+    "lastError": ""                // why the last Grok Build sign-in failed, until the next one
   },
   "usage": {
     "visible": true,               // a tracked provider enabled or has accounts
@@ -196,10 +198,10 @@ All keys are always present. Strings are never `null`; use `""`.
 | `open.url` | `{"url"}` | `xdg-open` an http(s) URL (verification links, footer links). |
 | `clipboard.copy` | `{"text"}` | Copy arbitrary text (device codes). |
 | `provider.setEnabled` | `{"provider","enabled"}` | Provider toggle. Meta cancels sign-in on disable and refreshes keys on enable. |
-| `provider.connect` | `{"provider"}` | "Add Account"/"Connect". claude/codex/antigravity/kimi run the CLIProxyAPI login flow; grok and meta start their device-code flows. junie requires `junie.saveKey` instead and returns an error here. |
+| `provider.connect` | `{"provider"}`, optional `"method"` for grok | "Add Account"/"Connect". claude/codex/antigravity/kimi run the CLIProxyAPI login flow; grok and meta start their device-code flows. With `beta` on, grok starts the [Grok Build sign-in](#grok-sign-in) unless `"method"` is `"legacy"`. junie requires `junie.saveKey` instead and returns an error here. |
 | `provider.cancelAuth` | `{"provider"}` | Cancel an in-progress sign-in. Browser flows terminate the login helper the daemon owns, releasing its callback port. |
 | `account.toggleDisabled` | `{"provider","accountId"}` | Enable/disable one account (refuses to disable the last enabled one). |
-| `account.remove` | `{"provider","accountId"}` | Remove an account (restarts the backend around the delete, like the macOS app). |
+| `account.remove` | `{"provider","accountId"}` | Remove an account (restarts the backend around the delete, like the macOS app). Removing `grok-build` deletes its sign-in and stops its gateway without a restart. |
 | `junie.saveKey` | `{"apiKey"}` | Write `~/.cli-proxy-api/junie.json` (0600). |
 | `settings.set` | `{"key","value"}` | Set one key from `state.settings` (see below). |
 | `model.setEnabled` | `{"slug","enabled"}` | Enable/disable one catalog model (desired state only; the Factory config changes on `factory.apply`). |
@@ -218,7 +220,7 @@ All keys are always present. Strings are never `null`; use `""`.
 | `launchAtLogin` | bool | `systemctl --user enable/disable droidproxy.service` |
 | `allowRemote`, `secretKey`, `bindAddress`, `verboseLogging` | bool/string | Regenerate merged config (CLIProxyAPI hot-reloads). |
 | `sequentialAccountFailover` | bool | `setSequentialAccountFailover` (regenerate config). |
-| `beta` | bool | Stored; beta-gated rows (bind address). |
+| `beta` | bool | Gates the bind address and the [Grok Build sign-in](#grok-sign-in). Applies at once and refreshes accounts and state. Turning it off cancels a Grok Build sign-in and stops its gateway. |
 | `gpt6AstraFastMode`, `gpt61SolFastMode`, `gpt61TerraFastMode`, `gpt6LunaFastMode` | bool | ThinkingProxy fast mode. |
 | `metaContributorMode` | bool | Stored; affects Factory model apply. |
 | `windowPrimerEnabled.<p>`, `windowPrimerMinutes.<p>` (`<p>` is `claude`, `codex` or `meta`) | bool / int 0–1439 | "Auto-start daily": once a day at that local time (up to 2 hours late, retried every 5 minutes on failure) the daemon sends one tiny request per enabled account, so the 5-hour window is already running when work starts. Claude and Codex go through ThinkingProxy; Meta goes straight to `api.meta.ai` with each account's key. Skipped (and hidden in the panel) when every account's usage payload states a weekly-only plan with no 5-hour window; see `providers[].primerApplies`. |
@@ -236,6 +238,30 @@ All keys are always present. Strings are never `null`; use `""`.
 alert. `title` is optional (defaults to "DroidProxy"). A result with an empty
 `message` needs no dialog.
 
+### Grok sign-in
+
+The Grok Build sign-in, which Grok 5 needs, is available only while `beta`
+is on. With `beta` off, `provider.connect` for `grok` starts the SuperGrok
+device-code flow, `"method": "grok-build"` is refused, `grok.method` and
+`grok.lastError` stay empty, and the `grok-build` account and the
+`grok-5-beta` model are left out of state. The stored sign-in is kept.
+
+With `beta` on, `provider.connect` for `grok` starts the Grok Build sign-in.
+It requires Node.js 22.13 or newer and downloads the Grok Build SDK on
+first use. Pass `"method": "legacy"` for the SuperGrok device-code flow.
+When both sign-ins exist, the legacy one still serves Grok 4.7.
+
+- While it runs, the Grok provider's `authenticating` and `grok.authenticating`
+  are true, `grok.method` is `"grok-build"`, and `grok.userCode` is empty.
+  `grok.verificationUrl` is empty until the sign-in page is ready.
+- The daemon opens that page in the browser. On Windows it leaves that to the
+  desktop app when the app is watching events.
+- The call waits up to 1.5 seconds. A failure in that time, such as a missing
+  Node.js, is the call's error. Later failures arrive as an error message
+  event. Both are kept in `grok.lastError`. Success arrives as a message event.
+- The account appears first under `grok` with id `grok-build` and display
+  name `<email> · Grok Build`. It has a usage card with the same id, and the
+  usage endpoint lists it. Its window is `Weekly`, `Monthly`, or `Credits`.
 
 ## Usage endpoint
 
@@ -267,7 +293,9 @@ binds wherever the proxy binds.
 
 Only accounts of switched-on providers are read, skipping disabled and
 expired ones (a Meta account with an expired key still answers from its
-stored snapshot). No matching enabled account answers 404 with `error` and
+stored snapshot). The `grok-build` account is listed only while `beta` is
+on. A window carries `"overage_billed": true` when use past 100% is billed.
+No matching enabled account answers 404 with `error` and
 the `available` accounts. Reads share the per-account polling budget with
 the settings gauges (Claude at most every 5 minutes, others every 15 seconds,
 longer after a 429),

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,8 @@ type Server struct {
 type subscriber struct {
 	dirty chan struct{}
 	msgs  chan Event
+	// external marks a subscriber other than this package's Client.
+	external bool
 }
 
 // NewServer returns a server for p. Call Listen then Serve (or ListenAndServe).
@@ -241,8 +244,22 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (s *Server) subscribe() (*subscriber, bool) {
-	sub := &subscriber{dirty: make(chan struct{}, 1), msgs: make(chan Event, subscriberBuffer)}
+// HasExternalSubscriber reports whether a client other than the droidproxy
+// CLI is watching events. On Windows that is the desktop app, whose .NET
+// client sends no Go user agent.
+func (s *Server) HasExternalSubscriber() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for sub := range s.subs {
+		if sub.external {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) subscribe(external bool) (*subscriber, bool) {
+	sub := &subscriber{dirty: make(chan struct{}, 1), msgs: make(chan Event, subscriberBuffer), external: external}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -326,7 +343,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	sub, ok := s.subscribe()
+	sub, ok := s.subscribe(!strings.HasPrefix(r.UserAgent(), "Go-http-client"))
 	if !ok {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return

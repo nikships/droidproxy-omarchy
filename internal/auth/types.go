@@ -106,8 +106,23 @@ func (a Account) IsExpired() bool {
 	return a.IsAccessExpired() && !a.CanRefresh
 }
 
+// GrokBuildAccountID is the fixed id of the Grok Build sign-in, which lives
+// outside the auth directory.
+const GrokBuildAccountID = "grok-build"
+
+// IsGrokBuild reports whether a is the Grok Build sign-in.
+func (a Account) IsGrokBuild() bool {
+	return a.Type == Grok && a.ID == GrokBuildAccountID
+}
+
 // DisplayName matches AuthAccount.displayName.
 func (a Account) DisplayName() string {
+	if a.IsGrokBuild() {
+		if a.Email == "" {
+			return "Grok Build"
+		}
+		return a.Email + " · Grok Build"
+	}
 	var base string
 	switch {
 	case a.Email != "":

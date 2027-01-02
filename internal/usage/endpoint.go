@@ -139,13 +139,17 @@ func endpointJSON(usages []AccountUsage, now time.Time) []byte {
 			if w.ResetDate != nil {
 				resetsIn = max(0, int(w.ResetDate.Sub(now).Seconds()))
 			}
-			windows = append(windows, map[string]any{
+			window := map[string]any{
 				"name":              w.Title,
 				"used_percent":      rounded(w.UsedPercent),
 				"remaining_percent": rounded(w.RemainingPercent),
 				"resets_at":         iso(w.ResetDate),
 				"resets_in_seconds": resetsIn,
-			})
+			}
+			if w.OverageBilled {
+				window["overage_billed"] = true
+			}
+			windows = append(windows, window)
 		}
 		var usageError any
 		if u.Error != "" {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nikships/droidproxy-omarchy/internal/claude"
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/journal"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
@@ -99,6 +100,18 @@ func (p *Proxy) processRequest(data []byte, conn net.Conn) {
 			if !prefs.IsProviderEnabled("grok") {
 				logx.Logf("[ThinkingProxy] Warning: Grok model requested but the provider is disabled in settings.")
 				sendError(conn, 400, "Grok provider is disabled in DroidProxy settings.")
+				return
+			}
+			route := p.grokBuildRoute(fields.model)
+			if route.Refusal != "" {
+				sendJSON(conn, 400, grokbuild.ErrorBody(route.Refusal, "invalid_request_error", "grok_build_required"))
+				return
+			}
+			if route.Gateway {
+				if summary := reasoningSummaryLog(modifiedBody, fields); summary != "" {
+					logx.Debugf("REQUEST REASONING: %s", summary)
+				}
+				p.forwardToGrokBuild(rewrittenPath, bodyString, conn)
 				return
 			}
 			grokBody := string(grok.SanitizeRequestBody([]byte(modifiedBody)))

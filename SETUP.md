@@ -8,21 +8,37 @@
 
 From a terminal you can do the same with `droidproxy login <provider>` (for example `droidproxy login claude`).
 
-For **Grok 4.7**, **Grok 4.7 Fast**, and **Grok 5 Beta** (SuperGrok / X Premium+ OAuth):
+For **Grok 4.7** and **Grok 4.7 Fast** (SuperGrok / X Premium+ OAuth):
 
 1. Connect **Grok** in Settings (device-code browser login)
-2. Click **Apply** / **Re-apply** under Factory models (registers `custom:droidproxy:grok-4.7`, `custom:droidproxy:grok-4.7-build-fast`, and `custom:droidproxy:grok-5-beta`)
-3. In Droid, `/model` → **DroidProxy: Grok 4.7**, **DroidProxy: Grok 4.7 Fast**, or **DroidProxy: Grok 5 Beta**
+2. Click **Apply** / **Re-apply** under Factory models (registers `custom:droidproxy:grok-4.7` and `custom:droidproxy:grok-4.7-build-fast`)
+3. In Droid, `/model` → **DroidProxy: Grok 4.7** or **DroidProxy: Grok 4.7 Fast**
 
-Grok 4.7, Grok 4.7 Fast (`grok-4.7-build-fast`, the same model on faster infrastructure), and Grok 5 Beta (`grok-5-beta`) are all forwarded to `cli-chat-proxy.grok.com` with `x-grok-model-override`, so usage counts as Grok Build rather than X API. The public xAI API does not serve the fast id, and Grok 5 Beta public API access is limited to selected enterprise teams. SuperGrok accounts without Grok Build beta access get a clear error instead of a silent failure.
+Grok 4.7 and Grok 4.7 Fast (`grok-4.7-build-fast`, the same model on faster infrastructure) are both forwarded to `cli-chat-proxy.grok.com` with `x-grok-model-override`, so usage counts as Grok Build rather than X API. The public xAI API does not serve the fast id.
 
 Apply also removes retired ids, including the old Cursor models (`cursor-composer-2.5`, `cursor-grok-4.6`, `cursor-grok-4.5`, `cursor-small`, `cursor-grok-4.6-fast`) and `grok-4.5` / `grok-4.6`, from `~/.factory/settings.json`.
 
 > Note: some SuperGrok tiers return HTTP 403 on the OAuth API surface even after a successful login. Fallback is an `XAI_API_KEY` via Factory BYOK.
 
+### Grok 5 Beta
+
+Grok 5 Beta needs the **Beta features** switch and a Grok Build sign-in. It works only for accounts that have the beta in Grok Build.
+
+1. Install Node.js 22.13 or newer (with npm) if you don't have it.
+2. In the DroidProxy panel, open **Advanced** and turn on **Beta features**. From a terminal, run `droidproxy ctl call settings.set '{"key":"beta","value":true}'`.
+3. Under **Grok**, click **Sign in with Grok Build** and approve the sign-in in your browser, using the same account as in the Grok Build app. From a terminal, run `droidproxy login grok`. The first time, DroidProxy downloads the Grok Build SDK, which can take a moment.
+4. Click **Apply** / **Re-apply** under Factory models (registers `custom:droidproxy:grok-5-beta`).
+5. In Droid, `/model` → **DroidProxy: Grok 5 Beta**.
+
+The Grok Build account has a usage meter in the panel, and `GET /droidproxy/usage?provider=grok&account=grok-build` returns the same numbers. If the sign-in expires, sign in again. The sign-in, the SDK, and a log (`gateway.log`) are kept in `~/.droidproxy/grok-build/`.
+
+While **Beta features** is on, **Use legacy SuperGrok sign-in** (or `droidproxy login grok --legacy`) starts the SuperGrok / X Premium+ device-code sign-in. You can keep both sign-ins. Grok 5 always uses Grok Build, and the SuperGrok sign-in serves Grok 4.7 and Grok 4.7 Fast. With only the Grok Build sign-in, Grok Build serves all three. Without a Grok Build sign-in, DroidProxy refuses Grok 5 requests.
+
+Turning **Beta features** off hides the Grok Build account and Grok 5 Beta, and keeps the sign-in on disk. Click **Apply** afterward to remove Grok 5 Beta from Droid.
+
 ### Grok Imagine (image generation)
 
-Chat and image generation share the same Grok OAuth session, but **Droid will not call the image API by itself**. Install the skill from this repo:
+Chat and image generation share the same Grok OAuth session (the Grok Build sign-in can't serve images), but **Droid will not call the image API by itself**. Install the skill from this repo:
 
 ```bash
 mkdir -p ~/.factory/skills

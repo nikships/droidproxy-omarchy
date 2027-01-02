@@ -30,6 +30,7 @@ Panel {
   readonly property var providers: Model.providerList(dpState)
   readonly property var usage: Model.usageAccounts(dpState)
   readonly property var pendingSignIn: Model.signIn(dpState)
+  readonly property var grokSignIn: Model.grokSignIn(dpState)
   readonly property string serverError: Model.serverError(dpState)
   readonly property bool modelsInstalled: dpState && dpState.factory ? dpState.factory.modelsInstalled === true : false
   readonly property bool betaOn: flag("beta", Model.setting(dpState, "beta", false) === true)
@@ -339,9 +340,10 @@ Panel {
     return !!(provider && provider.authenticating)
   }
 
-  function connectProvider(id) {
+  function connectProvider(id, method) {
     if (!service || !id) return
-    service.call("provider.connect", { provider: id }, function(result) {
+    var params = method ? { provider: id, method: method } : { provider: id }
+    service.call("provider.connect", params, function(result) {
       root.report(result, result.message || "")
     })
   }
@@ -377,6 +379,7 @@ Panel {
       if (providerBusy(entry.provider)) cancelProvider(entry.provider)
       else connectProvider(entry.provider)
     }
+    else if (entry.kind === "grok-legacy") connectProvider("grok", "legacy")
     else if (entry.kind === "signin-copy" && pendingSignIn) service.call("clipboard.copy", { text: pendingSignIn.code }, function(result) { root.report(result, strings.t("notice.copiedCode")) })
     else if (entry.kind === "signin-open") service.call("open.url", { url: entry.url })
     else if (entry.kind === "signin-cancel") cancelProvider(entry.provider)
@@ -1369,8 +1372,83 @@ Panel {
         }
       }
 
+      Column {
+        id: grokControls
+        readonly property var info: providerColumn.modelData.id === "grok" ? root.grokSignIn : null
+        readonly property bool busy: info !== null && info.busy
+        readonly property bool offer: info !== null && info.offer
+        readonly property string signInUrl: info !== null ? info.url : ""
+        visible: providerColumn.modelData.enabled && info !== null
+        width: parent.width
+        leftPadding: Style.space(52)
+        spacing: Style.space(8)
+
+        Text {
+          visible: grokControls.offer || (grokControls.info !== null && grokControls.info.build)
+          width: parent.width - parent.leftPadding
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: {
+            if (grokControls.offer) return strings.t("grok.hint")
+            return grokControls.signInUrl !== "" ? strings.t("grok.waiting") : strings.t("grok.preparing")
+          }
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Text {
+          visible: text !== ""
+          width: parent.width - parent.leftPadding
+          wrapMode: Text.Wrap
+          textFormat: Text.PlainText
+          text: grokControls.info !== null ? grokControls.info.error : ""
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Row {
+          visible: grokControls.busy || grokControls.offer
+          spacing: Style.space(8)
+          Button {
+            visible: grokControls.signInUrl !== ""
+            text: strings.t("auth.open")
+            bordered: true
+            hasCursor: root.hot("grok-open")
+            onHasCursorChanged: if (hasCursor) root.revealItem(this)
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onHovered: function(on) { if (on) root.aim("grok-open") }
+            onClicked: root.service && grokControls.signInUrl !== "" && root.service.call("open.url", { url: grokControls.signInUrl })
+          }
+          Button {
+            text: grokControls.busy ? strings.t("auth.cancelSignIn") : strings.t("grok.signIn")
+            bordered: true
+            hasCursor: root.hot("connect:grok")
+            onHasCursorChanged: if (hasCursor) root.revealItem(this)
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onHovered: function(on) { if (on) root.aim("connect:grok") }
+            onClicked: {
+              if (grokControls.busy) root.cancelProvider("grok")
+              else root.connectProvider("grok")
+            }
+          }
+        }
+        Button {
+          visible: !grokControls.busy
+          text: strings.t("grok.legacy")
+          fontSize: Style.font.caption
+          hasCursor: root.hot("grok-legacy")
+          onHasCursorChanged: if (hasCursor) root.revealItem(this)
+          foreground: root.dim
+          fontFamily: root.fontFamily
+          onHovered: function(on) { if (on) root.aim("grok-legacy") }
+          onClicked: root.connectProvider("grok", "legacy")
+        }
+      }
+
       Button {
-        visible: providerColumn.modelData.enabled && providerColumn.modelData.id !== "junie" && providerColumn.modelData.accounts.length === 0
+        visible: providerColumn.modelData.enabled && providerColumn.modelData.id !== "junie" && grokControls.info === null && providerColumn.modelData.accounts.length === 0
         text: root.providerBusy(providerColumn.modelData.id) ? strings.t("auth.cancelSignIn") : strings.t("account.add")
         bordered: true
         hasCursor: root.hot("connect:" + providerColumn.modelData.id)
@@ -1386,7 +1464,7 @@ Panel {
       }
 
       Item {
-        visible: providerColumn.modelData.enabled && providerColumn.modelData.id !== "junie" && providerColumn.modelData.accounts.length > 0
+        visible: providerColumn.modelData.enabled && providerColumn.modelData.id !== "junie" && grokControls.info === null && providerColumn.modelData.accounts.length > 0
         width: parent.width
         implicitHeight: addRow.implicitHeight + Style.space(6)
 

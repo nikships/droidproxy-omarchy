@@ -216,6 +216,40 @@ func ParseGrokWindows(data []byte) []Window {
 	return []Window{newWindow(title, &usedPercent, resetText, resetDate)}
 }
 
+// parseGrokBuildWindows reads the Grok Build gateway's /control/usage answer.
+func parseGrokBuildWindows(data []byte) []Window {
+	var body struct {
+		Windows []struct {
+			Title         string   `json:"title"`
+			UsedPercent   *float64 `json:"usedPercent"`
+			ResetsAtMs    *float64 `json:"resetsAtMs"`
+			LengthSeconds float64  `json:"lengthSeconds"`
+			OverageBilled bool     `json:"overageBilled"`
+		} `json:"windows"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return nil
+	}
+	var windows []Window
+	for _, raw := range body.Windows {
+		if raw.UsedPercent == nil {
+			continue
+		}
+		used := min(100, max(0, *raw.UsedPercent))
+		var resetDate *time.Time
+		resetText := ""
+		if raw.ResetsAtMs != nil && *raw.ResetsAtMs > 0 {
+			date := time.UnixMilli(int64(*raw.ResetsAtMs))
+			resetDate, resetText = &date, ResetTextFor(date)
+		}
+		w := newWindow(raw.Title, &used, resetText, resetDate)
+		w.LengthSeconds = int(raw.LengthSeconds)
+		w.OverageBilled = raw.OverageBilled
+		windows = append(windows, w)
+	}
+	return windows
+}
+
 // ParseMetaWindows renders a last-observed Meta usage snapshot as the 5-hour
 // window plus the weekly window. Both reset texts carry the "as of" stamp,
 // matching `muse /usage` semantics.
