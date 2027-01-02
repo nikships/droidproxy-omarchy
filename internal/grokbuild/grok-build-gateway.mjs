@@ -19,6 +19,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 
 const SDK_PACKAGE = "@cursor/sdk";
 const SDK_VERSION = "1.7.0";
@@ -33,7 +34,6 @@ const KEEPALIVE_MS = 10 * 1000;
 const BATCH_SETTLE_MS = Number(process.env.DROIDPROXY_BATCH_SETTLE_MS || 400);
 const BATCH_MAX_MS = 8000;
 const MAX_REPAIRS = 3;
-const DISPATCHER = "call_loaded_tool";
 
 // ---------------------------------------------------------------------------
 // Files and logging
@@ -236,6 +236,8 @@ async function startLogin() {
         });
         resetSessions();
         catalogCache = null;
+        backendSession = null;
+        usageCache = null;
         current.state = "done";
         current.email = email;
         log("signed in");
@@ -261,11 +263,92 @@ function cancelLogin() {
   login = { state: "idle" };
 }
 
-function logout() {
-  cancelLogin();
-  resetSessions();
-  catalogCache = null;
-  fs.rmSync(authFile, { force: true });
+// ---------------------------------------------------------------------------
+// Account usage
+
+// The same three calls and arithmetic the Grok Build CLI uses for `grok usage`.
+// The SDK has no public API for account usage.
+const backendUrl = process.env.DROIDPROXY_GROK_BUILD_BACKEND || "https://api2.cursor.sh";
+let backendSession = null;
+let usageCache = null;
+
+async function backendPost(route, bearer) {
+  const res = await fetch(backendUrl + route, {
+    method: "POST",
+    redirect: "error",
+    headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-cursor-client-type": "sdk" },
+    body: "{}",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    const err = new GatewayError(res.status === 401 ? 401 : 502, res.status === 401 ? "Grok Build rejected the saved sign-in. Sign in with Grok Build again in DroidProxy." : `Grok Build usage returned HTTP ${res.status}`, "usage_unavailable");
+    throw err;
+  }
+  const raw = Buffer.from(await res.arrayBuffer());
+  if (!raw.length) return {};
+  try {
+    return JSON.parse(raw.toString("utf8"));
+  } catch {
+    // Some responses arrive Brotli-compressed without a Content-Encoding header.
+    return JSON.parse(brotliDecompressSync(raw).toString("utf8"));
+  }
+}
+
+async function backendToken(apiKey, fresh) {
+  const key = sha(apiKey);
+  if (!fresh && backendSession?.key === key && Date.now() - backendSession.at < 10 * 60 * 1000) return backendSession.token;
+  const { accessToken } = await backendPost("/auth/exchange_user_api_key", apiKey);
+  if (!str(accessToken)) throw new GatewayError(502, "Grok Build usage sign-in returned no token.", "usage_unavailable");
+  backendSession = { key, token: accessToken, at: Date.now() };
+  return accessToken;
+}
+
+const num = (v) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+const positive = (v) => (num(v) > 0 ? num(v) : null);
+
+function usageWindows(usage, plan, hard) {
+  const planUsage = usage.planUsage;
+  if (!isObject(planUsage)) return [];
+  const limit = num(planUsage.limit) || 0;
+  const used = num(planUsage.totalPercentUsed) ?? (limit > 0 ? ((num(planUsage.includedSpend) || 0) / limit) * 100 : null);
+  if (used === null) return [];
+  const info = plan?.planInfo || {};
+  const period = String(info.includedUsagePeriod ?? "");
+  const weekly = period.endsWith("WEEKLY") || period === "2";
+  const monthly = period.endsWith("MONTHLY") || period === "1";
+  const cycleEnd = positive(usage.billingCycleEnd);
+  const spend = usage.spendLimitUsage || {};
+  let overage = (num(spend.individualLimit) || 0) > 0;
+  if (hard && (spend.limitType !== "team" || spend.individualLimit === undefined)) {
+    overage = !hard.noUsageBasedAllowed && (num(hard.hardLimit) || 0) > 0;
+  } else if (!hard && spend.limitType === "team" && spend.individualLimit === undefined) {
+    overage = (num(spend.pooledLimit) || 0) > 0;
+  }
+  return [{
+    title: weekly ? "Weekly" : monthly ? "Monthly" : "Credits",
+    usedPercent: Math.min(100, Math.max(0, used)),
+    resetsAtMs: weekly ? positive(info.includedUsageResetsAt) ?? cycleEnd : cycleEnd ?? positive(info.billingCycleEnd),
+    lengthSeconds: weekly ? 7 * 86400 : monthly ? 30 * 86400 : null,
+    overageBilled: overage,
+  }];
+}
+
+async function readUsage() {
+  const { apiKey } = requireAuth();
+  const read = async (fresh) => {
+    const bearer = await backendToken(apiKey, fresh);
+    const rpc = (name) => backendPost(`/aiserver.v1.DashboardService/${name}`, bearer);
+    const [usage, plan, hard] = await Promise.all([rpc("GetCurrentPeriodUsage"), rpc("GetPlanInfo").catch(() => null), rpc("GetHardLimit").catch(() => null)]);
+    return usageWindows(usage, plan, hard);
+  };
+  if (usageCache && Date.now() - usageCache.at < 60000) return usageCache.windows;
+  const windows = await read(false).catch((e) => {
+    if (e.status !== 401) throw e;
+    return read(true);
+  });
+  usageCache = { at: Date.now(), windows };
+  return windows;
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +688,6 @@ function parseRequest(body, protocol) {
     includeUsage: body.stream_options?.include_usage === true,
     effort: str(body.reasoning?.effort || body.reasoning_effort),
     sessionKey: str(body.prompt_cache_key || body.user),
-    body,
   };
 }
 
@@ -613,9 +695,10 @@ function parseRequest(body, protocol) {
 // Prompt building
 
 function itemKey(item) {
-  if (item.kind === "call") return `call:${item.callId}`;
-  if (item.kind === "result") return `result:${item.callId}:${sha(item.text)}`;
-  return `${item.kind}:${sha(item.text.trim())}:${item.images.map((i) => sha(i.data).slice(0, 12)).join(",")}`;
+  if (item.kind === "call") return `call:${item.callId}:${item.name}:${sha(item.args)}`;
+  const images = item.images.map((i) => sha(i.data).slice(0, 12)).join(",");
+  if (item.kind === "result") return `result:${item.callId}:${sha(item.text)}:${images}`;
+  return `${item.kind}:${sha(item.text.trim())}:${images}`;
 }
 
 function estimateTokens(items, tools) {
@@ -651,11 +734,18 @@ function guidance(req) {
   return lines.join("\n");
 }
 
+// The SDK enforces object schemas itself; anything else is asked for in the prompt.
+function outputSchema(req) {
+  if (!req.format) return null;
+  if (!Object.keys(req.format).length) return { type: "object" };
+  return req.format.type === "object" ? req.format : null;
+}
+
 function constraints(req) {
   const lines = [];
   if (req.forced === "*") lines.push("You must call one of the provided tools in this turn.");
   else if (req.forced) lines.push(`You must call the tool "${req.forced}" in this turn.`);
-  if (req.format) {
+  if (req.format && !outputSchema(req)) {
     lines.push(Object.keys(req.format).length ? `Reply with only a JSON value that matches this JSON Schema:\n${JSON.stringify(req.format)}` : "Reply with only a JSON object.");
   }
   return lines.join("\n\n");
@@ -763,20 +853,6 @@ class Session {
         execute: async (args, ctx) => this.execute(tool.name, args, ctx),
       };
     }
-    // Droid can add tools in the middle of a turn, after this list is fixed.
-    if (this.tools.has("ToolSearch") && !this.tools.has(DISPATCHER)) {
-      out[DISPATCHER] = {
-        description: "Call a tool that was loaded during this turn and is not available directly. The tool result that loaded it lists its parameters.",
-        inputSchema: { type: "object", properties: { name: { type: "string" }, arguments: { type: "object", additionalProperties: true } }, required: ["name", "arguments"] },
-        execute: async (args, ctx) => {
-          const name = str(args?.name);
-          if (!this.tools.has(name)) return { content: [{ type: "text", text: `Unknown tool "${name}". Available: ${[...this.tools.keys()].join(", ")}` }], isError: true };
-          let inner = args.arguments;
-          if (typeof inner === "string") { try { inner = JSON.parse(inner); } catch { inner = {}; } }
-          return this.execute(name, inner, ctx);
-        },
-      };
-    }
     return out;
   }
 
@@ -800,8 +876,10 @@ class Session {
     if (this.state === "closed") throw new GatewayError(502, "The Grok Build session was closed. Try again.", "session_closed");
   }
 
-  async send(message, selection) {
+  async send(req, message, selection) {
     this.ensureOpen();
+    this.forced = req.forced;
+    this.schema = outputSchema(req);
     const generation = ++this.generation;
     this.state = "running";
     this.queue = [];
@@ -820,7 +898,19 @@ class Session {
     }
     if (this.tools.size && this.sent) options.local = { customTools: this.customTools() };
     this.sent = true;
-    const run = await this.agent.send(message, options);
+    let run;
+    if (this.schema) {
+      try {
+        run = await this.agent.send(message, { ...options, outputSchema: this.schema });
+      } catch (e) {
+        if (e?.name !== "ConfigurationError") throw e;
+        log(`output schema not accepted: ${errorMessage(e)}`);
+        this.schema = null;
+        const ask = `Reply with only a JSON value that matches this JSON Schema:\n${JSON.stringify(req.format)}\n\n`;
+        message = typeof message === "string" ? ask + message : { ...message, text: ask + message.text };
+      }
+    }
+    run ||= await this.agent.send(message, options);
     if (this.state === "closed") {
       try { await run.cancel(); } catch {}
       this.ensureOpen();
@@ -869,6 +959,9 @@ class Session {
     const tool = this.tools.get(name);
     const input = isObject(args) ? { ...args } : {};
     if (!tool) return { content: [{ type: "text", text: `The tool "${name}" is not available now.` }], isError: true };
+    if (this.forced && this.forced !== "*" && this.forced !== name) {
+      return { content: [{ type: "text", text: `This turn must call "${this.forced}".` }], isError: true };
+    }
     if (["Execute", "Bash", "Shell"].includes(name) && tool.schema.properties?.command && !input.command) {
       for (const alias of ["cmd", "shell", "input", "script"]) {
         if (typeof input[alias] === "string") { input.command = input[alias]; delete input[alias]; break; }
@@ -900,7 +993,10 @@ class Session {
     for (;;) {
       while (this.queue.length) {
         const ev = this.queue.shift();
-        if (ev.type === "text") { text += ev.text; sink.text(ev.text); }
+        if (ev.type === "text") {
+          text += ev.text;
+          if (!this.schema) sink.text(ev.text);
+        }
         else if (ev.type === "thinking") sink.thinking(ev.text);
         else if (ev.type === "call") {
           if (ev.aborted) continue;
@@ -936,12 +1032,8 @@ class Session {
 
   resume(results, extra, newTools) {
     this.tools = newTools.size ? newTools : this.tools;
-    const added = [...this.tools.values()].filter((t) => !this.exposed.has(t.name));
+    this.forced = "";
     const notes = [];
-    if (added.length) {
-      for (const t of added) this.exposed.add(t.name);
-      notes.push(`New tools are available. Call them through "${DISPATCHER}" with {"name": ..., "arguments": {...}}.\n` + added.map((t) => `${t.name}: ${t.description}\nParameters: ${JSON.stringify(t.schema)}`).join("\n\n"));
-    }
     for (const it of extra) if (it.text) notes.push(it.kind === "system" ? `<instructions>\n${it.text}\n</instructions>` : `The user sent this message:\n${it.text}`);
     const extraImages = extra.flatMap((it) => it.images || []);
     const calls = [...this.outstanding.values()];
@@ -992,10 +1084,10 @@ function findContinuation(req, authKey) {
     if (s.state === "parked" && results.size) {
       const ids = [...s.outstanding.keys()];
       if (!ids.some((c) => results.has(c))) continue;
+      // A run's tool list is fixed, so tools Droid loads mid-turn need a new run.
       const added = [...req.tools.keys()].some((n) => !s.exposed.has(n));
-      const canAdd = !added || (s.exposed.has("ToolSearch") && !s.exposed.has(DISPATCHER));
       const alive = s.run?.status !== "error" && s.run?.status !== "cancelled" && ![...s.outstanding.values()].some((c) => c.aborted);
-      if (alive && ids.every((c) => results.has(c)) && results.size === ids.length && canAdd && req.tools.size) {
+      if (alive && ids.every((c) => results.has(c)) && results.size === ids.length && !added && req.tools.size) {
         const seen = new Set(s.history);
         const changed = items.slice(0, start).filter((it) => it.kind === "system" && !seen.has(itemKey(it)));
         return { session: s, results, extra: [...changed, ...tail.filter((it) => it.kind !== "result")] };
@@ -1282,13 +1374,14 @@ async function handleCompletion(req, res) {
           const [selection] = await selectModels(sdk, auth.apiKey, req, Math.max(tokens, session.contextUsed));
           session.tools = req.tools;
           const changed = JSON.stringify(selection) !== JSON.stringify(session.selection);
-          await session.send(followUpMessage(req, cont.followUp), changed ? selection : null);
+          await session.send(req, followUpMessage(req, cont.followUp), changed ? selection : null);
         }
         outcome = await session.collect(sink);
         const err = outcome.done ? outcomeError(outcome) : null;
         if (err) throw err;
       } catch (e) {
-        if (sink.closed || sink.emitted || toGatewayError(e).status === 401 || toGatewayError(e).status === 429) throw e;
+        const failure = toGatewayError(e);
+        if (sink.closed || sink.emitted || failure.status === 401 || failure.status === 429 || failure.code === "session_closed") throw e;
         log(`continuation failed, starting over: ${errorMessage(e)}`);
         session.dispose();
         session = null;
@@ -1305,7 +1398,7 @@ async function handleCompletion(req, res) {
           log(`start ${JSON.stringify(selections[i])} tools=${req.tools.size}`);
           await session.create(auth.apiKey, selections[i], req);
           if (sink.closed) { session.agent.close(); throw new GatewayError(499, "Client disconnected", "cancelled"); }
-          await session.send(coldMessage(req));
+          await session.send(req, coldMessage(req));
           outcome = await session.collect(sink);
           const err = outcome.done ? outcomeError(outcome) : null;
           if (err) throw err;
@@ -1325,7 +1418,12 @@ async function handleCompletion(req, res) {
     session.touched = Date.now();
     if (outcome.done) {
       let reply = outcome.text;
-      if (!session.sawText && str(outcome.result?.result)) {
+      if (session.schema && outcome.result?.structuredOutput !== undefined) {
+        reply = JSON.stringify(outcome.result.structuredOutput);
+        sink.text(reply);
+      } else if (session.schema && reply) {
+        sink.text(reply);
+      } else if (!session.sawText && str(outcome.result?.result)) {
         reply = outcome.result.result;
         sink.text(reply);
       }
@@ -1385,7 +1483,6 @@ async function route(req, res) {
   // like /v1/../control/logout must not resolve to a control route.
   const pathname = str(req.url).split("?")[0].replace(/^\/api(?=\/v1\/)/, "").replace(/\/+$/, "");
   const method = req.method;
-  if (method === "GET" && pathname === "/control/health") return sendJson(res, 200, { ok: true });
   if (method === "POST" && pathname === "/control/login") {
     // Answer before the host gives up; the host keeps polling while installing.
     await Promise.race([startLogin(), sleep(20000)]);
@@ -1396,15 +1493,7 @@ async function route(req, res) {
     cancelLogin();
     return sendJson(res, 200, loginStatus());
   }
-  if (method === "POST" && pathname === "/control/logout") {
-    logout();
-    return sendJson(res, 200, { ok: true });
-  }
-  if (method === "GET" && pathname === "/v1/models") {
-    const auth = requireAuth();
-    const models = await loadCatalog(await getSdk(), auth.apiKey);
-    return sendJson(res, 200, { object: "list", data: models.map((m) => ({ id: m.id, object: "model", owned_by: "grok-build" })) });
-  }
+  if (method === "GET" && pathname === "/control/usage") return sendJson(res, 200, { windows: await readUsage() });
   if (method === "POST" && pathname === "/v1/responses") return handleCompletion(parseRequest(await readBody(req), "responses"), res);
   if (method === "POST" && pathname === "/v1/chat/completions") return handleCompletion(parseRequest(await readBody(req), "chat"), res);
   return sendJson(res, 404, errorBody(new GatewayError(404, `The Grok Build connection does not support ${method} ${pathname}.`, "not_found")));
@@ -1436,6 +1525,7 @@ function main() {
   server.headersTimeout = 60000;
 
   const shutdown = () => {
+    cancelLogin();
     try {
       if (JSON.parse(fs.readFileSync(infoFile, "utf8")).pid === process.pid) fs.rmSync(infoFile, { force: true });
     } catch {}
