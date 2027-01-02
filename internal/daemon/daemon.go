@@ -187,7 +187,7 @@ func (d *Daemon) shutdown() {
 	if d.monitor != nil {
 		d.monitor.Stop()
 	}
-	d.closeGrokBuild()
+	d.stopGrokBuild(true)
 	// Stop the thinking proxy first to stop accepting new requests, then the
 	// backend.
 	d.proxy.Stop()

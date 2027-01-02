@@ -402,7 +402,7 @@ func (g *Gateway) AuthAccount() (auth.Account, bool) {
 		return auth.Account{}, false
 	}
 	return auth.Account{
-		ID:                AccountID,
+		ID:                auth.GrokBuildAccountID,
 		Email:             a.Email,
 		Type:              auth.Grok,
 		Expired:           a.Expires,

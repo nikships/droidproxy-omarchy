@@ -115,18 +115,13 @@ func (a Account) IsGrokBuild() bool {
 	return a.Type == Grok && a.ID == GrokBuildAccountID
 }
 
-// GrokBuildLabel is the display name of the Grok Build account.
-func GrokBuildLabel(email string) string {
-	if email == "" {
-		return "Grok Build"
-	}
-	return email + " · Grok Build"
-}
-
 // DisplayName matches AuthAccount.displayName.
 func (a Account) DisplayName() string {
 	if a.IsGrokBuild() {
-		return GrokBuildLabel(a.Email)
+		if a.Email == "" {
+			return "Grok Build"
+		}
+		return a.Email + " · Grok Build"
 	}
 	var base string
 	switch {

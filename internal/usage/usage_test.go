@@ -896,38 +896,3 @@ func TestRefreshAfterUnreachableFailureRefetches(t *testing.T) {
 		t.Fatalf("usage endpoint reached %d times, want 1", calls.Load())
 	}
 }
-
-func TestGrokBuildAccountHasNoUsage(t *testing.T) {
-	grokServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"config":{"creditUsagePercent":20,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2030-01-08T00:00:00Z"}}}`))
-	}))
-	t.Cleanup(grokServer.Close)
-	env := newTestEnv(t, nil, nil, nil)
-	env.tracker.SetBaseURLsWithGrok(serverURL(env.codex), serverURL(env.claude), serverURL(env.tokens), grokServer.URL)
-	env.tracker.SetGrokToken(func() (string, *grok.AuthError) { return "grok-bearer", nil })
-
-	authDir := filepath.Join(env.home, ".cli-proxy-api")
-	if err := os.MkdirAll(authDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// A legacy file named auth.json must not lend its usage to Grok Build.
-	legacyPath := writeAccountFile(t, authDir, "auth.json", map[string]any{
-		"type": "grok-cli", "access": "a", "refresh": "r", "expires": float64(time.Now().Add(time.Hour).UnixMilli()),
-	})
-	build := auth.Account{ID: auth.GrokBuildAccountID, Email: "g@x.com", Type: auth.Grok, FilePath: filepath.Join(env.home, ".droidproxy", "grok-build", "auth.json")}
-
-	env.tracker.SetAccounts([]auth.Account{build})
-	if len(env.tracker.storedAccounts()) != 0 || len(env.tracker.Accounts()) != 0 {
-		t.Fatalf("Grok Build account was tracked: %+v", env.tracker.Accounts())
-	}
-	status, body := env.tracker.ServeEndpoint(EndpointFilter{Provider: "grok"}, time.Now())
-	if status != 404 || strings.Contains(string(body), auth.GrokBuildAccountID) {
-		t.Fatalf("endpoint = %d %s", status, body)
-	}
-
-	env.tracker.SetAccounts([]auth.Account{build, {ID: "auth.json", Email: "g@x.com", Type: auth.Grok, FilePath: legacyPath}})
-	waitFor(t, func() bool { return !env.tracker.IsRefreshing() })
-	if accounts := env.tracker.Accounts(); len(accounts) != 1 || accounts[0].ID != "auth.json" {
-		t.Fatalf("accounts = %+v", accounts)
-	}
-}

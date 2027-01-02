@@ -35,19 +35,11 @@ const (
 	// APIHost is the public xAI API host. Bills as X API usage, so only Grok
 	// Imagine uses it.
 	APIHost = "api.x.ai"
-	// BuildProxyHost is the Grok Build chat proxy. Every Grok chat/Responses
-	// model (grok-4.7, grok-4.7-build-fast, grok-5-beta, …) is sent here and
-	// billed as Grok Build usage. x-grok-model-override is the
-	// authoritative model selector at the proxy (the JSON model field alone
-	// is not enough); both fields use the same id.
+	// BuildProxyHost is the Grok Build chat proxy. Serves grok-4.7 and
+	// grok-4.7-build-fast and bills them as Grok Build usage. Routing uses
+	// x-grok-model-override; the JSON model field is the same id.
 	BuildProxyHost = "cli-chat-proxy.grok.com"
 	FastModelID    = "grok-4.7-build-fast"
-	// BetaModelID is the Grok 5 Beta id from the API and Grok Build docs.
-	// Public api.x.ai / api.grok.com access is limited to selected enterprise
-	// teams. The Build proxy has answered 404 for an account that has the
-	// beta in Grok Build, so internal/grokbuild serves it once that sign-in
-	// exists.
-	BetaModelID = "grok-5-beta"
 	// BuildProxyClientVersion must be sent: the Build proxy rejects requests
 	// that omit it ("version (none) is outdated").
 	BuildProxyClientVersion = "1.0.40"
@@ -319,7 +311,7 @@ func UpstreamHost(model string) string {
 }
 
 // BuildProxyClientHeaders are identification headers the Build proxy requires
-// on every request (chat and billing). Empty for api.x.ai.
+// on every request (chat and billing).
 func BuildProxyClientHeaders() [][2]string {
 	return [][2]string{
 		{"X-XAI-Token-Auth", "xai-grok-cli"},
@@ -328,11 +320,8 @@ func BuildProxyClientHeaders() [][2]string {
 	}
 }
 
-// UpstreamAuthHeaders are the headers the Build proxy requires for inference.
-// Empty for api.x.ai. Always includes x-grok-model-override when the model id
-// is a single HTTP header value: grok-4.7-build-fast is not
-// served by the public API, and the proxy uses the override as the cluster
-// key even for ids the public API does know (grok-4.7).
+// UpstreamAuthHeaders are the headers the Build proxy requires. Empty for
+// api.x.ai.
 func UpstreamAuthHeaders(model string) [][2]string {
 	if !usesBuildProxy(model) {
 		return nil

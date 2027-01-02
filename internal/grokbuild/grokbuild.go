@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nikships/droidproxy-omarchy/internal/auth"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 )
 
 const (
-	AccountID  = auth.GrokBuildAccountID
-	ScriptName = "grok-build-gateway.mjs"
+	// Grok5ModelID is Grok 5 Beta, which only this sign-in serves.
+	Grok5ModelID = "grok-5-beta"
+	ScriptName   = "grok-build-gateway.mjs"
 
 	MissingNodeMessage = "Grok Build sign-in needs Node.js 22.13 or newer. Install Node.js and try again."
 
@@ -140,9 +140,6 @@ func writePrivate(path string, data []byte) error {
 	}
 	return err
 }
-
-// Label is the account's display name.
-func Label(email string) string { return auth.GrokBuildLabel(email) }
 
 // Serves reports whether a request for model goes to the gateway. Grok 5
 // always takes this route. Other Grok chat models keep the legacy route while

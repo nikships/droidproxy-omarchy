@@ -21,7 +21,7 @@ Grok 5 Beta works only for accounts that have the beta in Grok Build. DroidProxy
 
 **Legacy sign-in.** **Use legacy SuperGrok sign-in** (or `droidproxy login grok --legacy`) starts the older SuperGrok / X Premium+ device-code sign-in. It covers Grok 4.7, Grok 4.7 Fast, and Grok Imagine, and it shows your quota. You can keep both sign-ins. Grok 5 then uses Grok Build, and the legacy sign-in still serves Grok 4.7 and Grok 4.7 Fast. With only the Grok Build sign-in, Grok Build serves all three.
 
-The legacy sign-in sends requests to `cli-chat-proxy.grok.com`, which may refuse Grok 5 Beta. DroidProxy then shows that error and tells you to sign in with Grok Build. [Checking Grok 5 Beta](tools/grok-probe.md) explains how to test the legacy route.
+The legacy sign-in sends requests to `cli-chat-proxy.grok.com`, which may refuse Grok 5 Beta. DroidProxy then shows that error and tells you to sign in with Grok Build.
 
 Apply also removes retired ids, including the old Cursor models (`cursor-composer-2.5`, `cursor-grok-4.6`, `cursor-grok-4.5`, `cursor-small`, `cursor-grok-4.6-fast`) and `grok-4.5` / `grok-4.6`, from `~/.factory/settings.json`.
 

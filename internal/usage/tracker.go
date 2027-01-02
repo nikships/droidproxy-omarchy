@@ -182,17 +182,10 @@ var usageProviders = []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth
 
 // SetAccounts stores every account the daemon knows and refreshes usage when
 // the accounts usage is read for changed since the last call. Call it on
-// every auth change and provider switch. The Grok Build sign-in has no quota
-// reader and is ignored.
+// every auth change and provider switch.
 func (t *Tracker) SetAccounts(accounts []auth.Account) {
-	var tracked []auth.Account
-	for _, a := range accounts {
-		if !a.IsGrokBuild() {
-			tracked = append(tracked, a)
-		}
-	}
 	t.mu.Lock()
-	t.authAccounts = tracked
+	t.authAccounts = append([]auth.Account(nil), accounts...)
 	fingerprint := usageFingerprint(shown(t.authAccounts))
 	changed := fingerprint != t.fingerprint
 	t.fingerprint = fingerprint

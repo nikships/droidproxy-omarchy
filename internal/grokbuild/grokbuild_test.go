@@ -60,9 +60,6 @@ func TestMissingExpiryAndEmail(t *testing.T) {
 	if a == nil || a.Email != "" || a.Expires != nil {
 		t.Fatalf("account = %+v", a)
 	}
-	if Label(a.Email) != "Grok Build" || Label("a@b.c") != "a@b.c · Grok Build" {
-		t.Fatal("wrong label")
-	}
 	writeAuth(t, dir, `{"version":1,"apiKey":""}`)
 	if LoadAccount(dir) != nil {
 		t.Fatal("an empty key is not an account")
