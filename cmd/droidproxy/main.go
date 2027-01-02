@@ -83,6 +83,8 @@ usage: droidproxy <command> [args]
   start | stop | restart    control the droidproxy systemd user service
   open                      open the bar panel
   login <provider>          start a provider sign-in flow
+  login grok                sign in with Grok Build (needed for Grok 5)
+  login grok --legacy       use the legacy SuperGrok sign-in
   update [check|install]    check for updates, or install the available one
   rollback                  switch back to the previous version
   install [--from DIR]      install from a release tree (default: this build)
@@ -278,16 +280,19 @@ func cmdOpen(args []string) error {
 }
 
 func cmdLogin(args []string) error {
-	fs := newFlagSet("login")
-	if err := fs.Parse(args); err != nil {
+	provider, legacy, err := parseLoginArgs(args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: droidproxy login <provider>  (claude, codex, grok, copilot, meta, …)")
+	params := map[string]any{"provider": provider}
+	if legacy {
+		params["method"] = control.GrokMethodLegacy
+	} else if isGrokProvider(provider) {
+		return loginGrokBuild(control.DefaultClient())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	res, err := control.DefaultClient().Call(ctx, "provider.connect", map[string]any{"provider": fs.Arg(0)})
+	res, err := control.DefaultClient().Call(ctx, "provider.connect", params)
 	if err != nil {
 		return offlineOrErr(err)
 	}

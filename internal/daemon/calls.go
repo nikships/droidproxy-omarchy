@@ -130,11 +130,12 @@ func (d *Daemon) Call(ctx context.Context, method string, params json.RawMessage
 	case "provider.connect":
 		var p struct {
 			Provider string `json:"provider"`
+			Method   string `json:"method"`
 		}
 		if !parseParams(params, &p) || p.Provider == "" {
 			return control.Fail("Invalid parameters.")
 		}
-		return d.connectProvider(ctx, p.Provider)
+		return d.connectProvider(ctx, p.Provider, p.Method)
 
 	case "provider.cancelAuth":
 		var p struct {
@@ -350,18 +351,24 @@ func (d *Daemon) setProviderEnabled(provider string, enabled bool) control.CallR
 	return control.OK("")
 }
 
-func (d *Daemon) connectProvider(ctx context.Context, provider string) control.CallResult {
+func (d *Daemon) connectProvider(ctx context.Context, provider, method string) control.CallResult {
 	st, res := serviceTypeFromParam(provider)
 	if !res.OK {
 		return res
+	}
+	if method != "" && (st != auth.Grok || (method != control.GrokMethodLegacy && method != control.GrokMethodBuild)) {
+		return control.Fail("Unknown sign-in method: " + method)
 	}
 	switch st {
 	case auth.Junie:
 		// The plugin opens the key dialog and calls junie.saveKey.
 		return control.Fail("Junie uses an API key. Enter it in the Add Junie API Key dialog.")
 	case auth.Grok:
-		d.startGrokLogin()
-		return control.OK("")
+		if method == control.GrokMethodLegacy {
+			d.startGrokLogin()
+			return control.OK("")
+		}
+		return d.startGrokBuildLogin(ctx)
 	case auth.Meta:
 		d.startMetaLogin()
 		return control.OK("")
@@ -378,15 +385,8 @@ func (d *Daemon) cancelProviderAuth(provider string) control.CallResult {
 	switch st {
 	case auth.Grok:
 		d.mu.Lock()
-		session := d.grokSession
-		d.grokSession = nil
-		d.grokUserCode = ""
-		d.grokVerifyURL = ""
-		delete(d.loginInFlight, auth.Grok)
+		d.clearGrokLoginLocked()
 		d.mu.Unlock()
-		if session != nil {
-			session.Cancel()
-		}
 	case auth.Meta:
 		d.cancelMetaAuth()
 	default:
@@ -522,26 +522,25 @@ func successMessage(st auth.ServiceType) string {
 	return ""
 }
 
-// startGrokLogin is SettingsView.startGrokOAuthLogin: replace any running
-// session, show the user code, and ignore stale completions.
+// startGrokLogin is the legacy device flow (SettingsView.startGrokOAuthLogin):
+// replace any running session, show the user code, and ignore stale
+// completions.
 func (d *Daemon) startGrokLogin() {
 	d.mu.Lock()
-	if d.grokSession != nil {
-		d.grokSession.Cancel()
-		d.grokSession = nil
-	}
-	d.grokUserCode = ""
-	d.grokVerifyURL = ""
+	d.clearGrokLoginLocked()
+	generation := d.grokGeneration
+	d.grokLastError = ""
 	d.loginInFlight[auth.Grok] = true
 	d.mu.Unlock()
 	d.notifyStateChanged()
 
-	// Holder pattern: the closures must identity-check the session after
-	// StartDeviceLogin returns, so the variable is declared up front.
-	var session *grok.LoginSession
-	session = grok.StartDeviceLogin(
+	session := grok.StartDeviceLogin(
 		func(authz grok.DeviceAuthorization) {
 			d.mu.Lock()
+			if d.grokGeneration != generation {
+				d.mu.Unlock()
+				return
+			}
 			d.grokUserCode = authz.UserCode
 			d.grokVerifyURL = authz.VerificationURIComplete
 			d.mu.Unlock()
@@ -552,15 +551,16 @@ func (d *Daemon) startGrokLogin() {
 		},
 		func(creds grok.Credentials, authErr *grok.AuthError) {
 			d.mu.Lock()
-			current := d.grokSession
+			if d.grokGeneration != generation {
+				d.mu.Unlock()
+				return // stale completion from a cancelled/replaced session
+			}
+			d.grokGeneration++
 			d.grokSession = nil
 			d.grokUserCode = ""
 			d.grokVerifyURL = ""
 			delete(d.loginInFlight, auth.Grok)
 			d.mu.Unlock()
-			if current != session {
-				return // stale completion from a cancelled/replaced session
-			}
 			switch {
 			case authErr == nil:
 				who := creds.Email
@@ -569,7 +569,7 @@ func (d *Daemon) startGrokLogin() {
 				}
 				d.authMgr.CheckAuthStatus()
 				d.postMessageEvent(authResultTitle,
-					"✓ Grok OAuth connected as "+who+".\n\nSelect DroidProxy: Grok 4.7, DroidProxy: Grok 4.7 Fast, or DroidProxy: Grok 5 Beta in Droid with `/model`.",
+					"✓ Grok OAuth connected as "+who+".\n\nSelect DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast in Droid with `/model`. Grok 5 Beta needs Sign in with Grok Build.",
 					control.LevelInfo)
 			case authErr.Kind == grok.AuthErrCancelled:
 				// The replacement session already cleared the state.
@@ -582,7 +582,11 @@ func (d *Daemon) startGrokLogin() {
 		},
 	)
 	d.mu.Lock()
-	d.grokSession = session
+	if d.grokGeneration == generation {
+		d.grokSession = session
+	} else {
+		session.Cancel()
+	}
 	d.mu.Unlock()
 }
 
@@ -662,6 +666,15 @@ func (d *Daemon) removeAccount(provider, accountID string) control.CallResult {
 	}
 
 	wasRunning := d.serverRunning()
+	if account.IsGrokBuild() {
+		// The backend never holds this sign-in, so it needs no restart.
+		wasRunning = false
+		d.mu.Lock()
+		if d.grokBuildLogin != nil {
+			d.clearGrokLoginLocked()
+		}
+		d.mu.Unlock()
+	}
 	cleanup := func() control.CallResult {
 		var result control.CallResult
 		if d.authMgr.DeleteAccount(account) {

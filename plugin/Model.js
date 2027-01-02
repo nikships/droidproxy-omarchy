@@ -207,6 +207,39 @@ function signIn(state) {
   return null
 }
 
+var grokBuildAccountId = "grok-build"
+
+function isGrokBuildAccount(providerId, account) {
+  return providerId === "grok" && !!account && account.id === grokBuildAccountId
+}
+
+// The Grok card's sign-in controls, or null when the running daemon predates
+// the Grok Build sign-in.
+function grokSignIn(state) {
+  var grok = state && state.grok
+  if (!grok || typeof grok.method !== "string") return null
+  var provider = providerById(state, "grok")
+  if (!provider) return null
+  var connected = false
+  for (var i = 0; i < provider.accounts.length; i++) {
+    var account = provider.accounts[i]
+    // An expired sign-in needs the button again.
+    if (isGrokBuildAccount("grok", account) && !account.expired) connected = true
+  }
+  // Sign-in links can be long, and a clipped one would not work.
+  var url = String(grok.verificationUrl || "")
+  if (url.length > 4096 || !/^https:\/\/[^\s]+$/.test(url)) url = ""
+  var busy = grok.authenticating === true || provider.authenticating
+  var build = busy && grok.method === "grok-build"
+  return {
+    busy: busy,
+    build: build,
+    offer: !busy && !connected,
+    url: build ? url : "",
+    error: busy ? "" : clip(grok.lastError, 400)
+  }
+}
+
 function serverError(state) {
   var server = state && state.server
   return server ? clip(server.lastError, 200) : ""
@@ -222,6 +255,8 @@ function providerById(state, id) {
 // first and then by provider + email, or -1 when the account has no usage.
 function usageIndexForAccount(usage, providerId, account) {
   if (!account) return -1
+  // Grok Build has no quota; the email fallback would borrow a legacy one.
+  if (isGrokBuildAccount(providerId, account)) return -1
   for (var i = 0; i < usage.length; i++)
     if (usage[i].provider === providerId && usage[i].id === account.id) return i
   for (var j = 0; j < usage.length; j++)
@@ -267,7 +302,13 @@ function cursorEntries(state, ui) {
         if (usage[u].resetCount > 0) add({ id: "reset:" + u, kind: "reset", index: u })
       }
     }
-    if (provider.id === "junie") add({ id: "junie", kind: "junie" })
+    var grokControls = provider.id === "grok" ? grokSignIn(state) : null
+    if (grokControls) {
+      if (grokControls.url) add({ id: "grok-open", kind: "signin-open", url: grokControls.url })
+      if (grokControls.busy || grokControls.offer) add({ id: "connect:grok", kind: "connect", provider: "grok" })
+      if (!grokControls.busy) add({ id: "grok-legacy", kind: "grok-legacy" })
+    }
+    else if (provider.id === "junie") add({ id: "junie", kind: "junie" })
     else add({ id: "connect:" + provider.id, kind: "connect", provider: provider.id })
     for (var mo = 0; mo < provider.models.length; mo++) {
       add({

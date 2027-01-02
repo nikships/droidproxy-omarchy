@@ -6,11 +6,11 @@ import (
 	"unicode/utf8"
 )
 
-// RefusalGuidance follows the upstream text when Grok 5 Beta is refused. The
-// same 404 covers an unknown model id and a team without access, and the Grok
-// Build app grants the beta on a separate service, so it does not claim the
-// account lacks access.
-const RefusalGuidance = "DroidProxy reaches Grok through xAI's SuperGrok chat proxy. That proxy may not offer Grok 5 Beta to this sign-in, even when the model works for you in Grok Build, which uses a separate service by default. You can switch to DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast."
+// RefusalGuidance follows the upstream text when the legacy route refuses
+// Grok 5 Beta. The same 404 covers an unknown model id and a team without
+// access, so the message keeps the upstream text and points to the Grok
+// Build sign-in.
+const RefusalGuidance = "To use Grok 5, open DroidProxy settings and choose Sign in with Grok Build under Grok."
 
 // maxUpstreamDetailLength caps the upstream text copied into error.message.
 const maxUpstreamDetailLength = 600

@@ -37,7 +37,7 @@ func TestRewrites404ThatMentionsTheModel(t *testing.T) {
 
 func TestMessageCarriesUpstreamTextWithoutClaimingNoAccess(t *testing.T) {
 	upstream := `{"error":"The model grok-5-beta does not exist or your team 00000000-0000-0000-0000-000000000000 does not have access to it.","code":"not-found"}`
-	want := "Grok 5 Beta is unavailable through DroidProxy (HTTP 404). Upstream said: The model grok-5-beta does not exist or your team 00000000-0000-0000-0000-000000000000 does not have access to it. DroidProxy reaches Grok through xAI's SuperGrok chat proxy. That proxy may not offer Grok 5 Beta to this sign-in, even when the model works for you in Grok Build, which uses a separate service by default. You can switch to DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast."
+	want := "Grok 5 Beta is unavailable through DroidProxy (HTTP 404). Upstream said: The model grok-5-beta does not exist or your team 00000000-0000-0000-0000-000000000000 does not have access to it. To use Grok 5, open DroidProxy settings and choose Sign in with Grok Build under Grok."
 	if got := errorMessage(t, 404, upstream); got != want {
 		t.Errorf("message = %q", got)
 	}
@@ -45,11 +45,11 @@ func TestMessageCarriesUpstreamTextWithoutClaimingNoAccess(t *testing.T) {
 
 func TestMessageReadsNestedAndPlainUpstreamText(t *testing.T) {
 	nested := errorMessage(t, 403, `{"error":{"message":"Forbidden","code":"permission_denied"}}`)
-	if !strings.HasPrefix(nested, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). Upstream said: Forbidden. DroidProxy reaches") {
+	if !strings.HasPrefix(nested, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). Upstream said: Forbidden. To use Grok 5") {
 		t.Errorf("nested = %q", nested)
 	}
 	plain := errorMessage(t, 403, "blocked by\n  policy\n")
-	if !strings.HasPrefix(plain, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). Upstream said: blocked by policy. DroidProxy reaches") {
+	if !strings.HasPrefix(plain, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). Upstream said: blocked by policy. To use Grok 5") {
 		t.Errorf("plain = %q", plain)
 	}
 	unknownShape := errorMessage(t, 403, `{"reason":"quota"}`)
@@ -60,11 +60,11 @@ func TestMessageReadsNestedAndPlainUpstreamText(t *testing.T) {
 
 func TestMessageOmitsEmptyUpstreamAndCapsLongText(t *testing.T) {
 	empty := errorMessage(t, 403, "")
-	if !strings.HasPrefix(empty, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). DroidProxy reaches") {
+	if !strings.HasPrefix(empty, "Grok 5 Beta is unavailable through DroidProxy (HTTP 403). To use Grok 5") {
 		t.Errorf("empty = %q", empty)
 	}
 	long := errorMessage(t, 403, strings.Repeat("a", 2000))
-	if !strings.Contains(long, "Upstream said: "+strings.Repeat("a", 600)+"… DroidProxy reaches") {
+	if !strings.Contains(long, "Upstream said: "+strings.Repeat("a", 600)+"… To use Grok 5") {
 		t.Errorf("long = %q", long)
 	}
 }

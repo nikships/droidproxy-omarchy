@@ -8,6 +8,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/journal"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
@@ -48,6 +50,9 @@ type Proxy struct {
 	DialTLS func(network, address string, cfg *tls.Config) (net.Conn, error)
 	// GrokAccessToken resolves a Grok OAuth bearer. Defaults to grok.AccessToken.
 	GrokAccessToken func() (string, error)
+	// GrokBuildGateway starts or returns the Grok Build gateway. Nil keeps
+	// every Grok request on the legacy route.
+	GrokBuildGateway func(context.Context) (grokbuild.Endpoint, error)
 	// MetaAPIKey returns the first usable Muse Model API key.
 	MetaAPIKey func() (string, bool)
 	// MetaUsageRecorder records a sniffed Meta usage snapshot. Defaults to
@@ -58,6 +63,8 @@ type Proxy struct {
 	UsageEndpoint func(requestPath string) (status int, body []byte, ok bool)
 	// Journal records requests relayed to CLIProxyAPI; nil records nothing.
 	Journal *journal.Journal
+
+	grokBuild grokBuildRelays
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -113,6 +120,7 @@ func (p *Proxy) startListenerLocked(allowCustomBindAddress bool) error {
 	}
 
 	p.listener = ln
+	p.grokBuild.reset()
 	p.running.Store(true)
 	logx.Logf("[ThinkingProxy] Listening on port %d", p.port())
 
@@ -156,6 +164,7 @@ func (p *Proxy) Stop() {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	p.grokBuild.stop()
 	p.wg.Wait()
 	logx.Logf("[ThinkingProxy] Stopped")
 }

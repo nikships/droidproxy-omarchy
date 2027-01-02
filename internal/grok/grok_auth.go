@@ -44,9 +44,9 @@ const (
 	FastModelID    = "grok-4.7-build-fast"
 	// BetaModelID is the Grok 5 Beta id from the API and Grok Build docs.
 	// Public api.x.ai / api.grok.com access is limited to selected enterprise
-	// teams. Grok Build grants the beta on its own service, and the Build
-	// proxy has answered 404 for an account that has it there (see
-	// tools/grok-probe.md).
+	// teams. The Build proxy has answered 404 for an account that has the
+	// beta in Grok Build, so internal/grokbuild serves it once that sign-in
+	// exists.
 	BetaModelID = "grok-5-beta"
 	// BuildProxyClientVersion must be sent: the Build proxy rejects requests
 	// that omit it ("version (none) is outdated").

@@ -36,7 +36,7 @@ var providerOrder = []providerInfo{
 	{auth.Antigravity, "icon-gemini.png", "#4285F4", control.KindStandard, "Uses your Antigravity subscription for the Antigravity-backed Gemini and Claude models."},
 	{auth.Kimi, "icon-kimi.svg", "#FFFFFF", control.KindStandard, ""},
 	{auth.Junie, "icon-junie.svg", "#48E054", control.KindJunie, "Enter your JetBrains Junie API key to use your JetBrains AI subscription for Junie Opus 5.5 and Sol 6.1."},
-	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Log in with SuperGrok / X Premium+ to use Grok 4.7, Grok 4.7 Fast, and Grok 5 Beta (no xAI API key). Grok 5 Beta may be unavailable here even if it works for you in Grok Build."},
+	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Sign in with Grok Build to use Grok 5 Beta, Grok 4.7, and Grok 4.7 Fast with your Grok subscription."},
 }
 
 // State assembles the full control API snapshot. It runs on HTTP handler
@@ -55,9 +55,17 @@ func (d *Daemon) State() control.State {
 	d.mu.Lock()
 	starting := d.starting
 	lastError := d.lastError
-	grokSession := d.grokSession
-	grokUserCode := d.grokUserCode
-	grokVerifyURL := d.grokVerifyURL
+	grokState := control.GrokState{
+		UserCode:        d.grokUserCode,
+		VerificationURL: d.grokVerifyURL,
+		LastError:       d.grokLastError,
+	}
+	switch {
+	case d.grokBuildLogin != nil:
+		grokState.Authenticating, grokState.Method = true, control.GrokMethodBuild
+	case d.grokSession != nil || d.loginInFlight[auth.Grok]:
+		grokState.Authenticating, grokState.Method = true, control.GrokMethodLegacy
+	}
 	metaDeviceCode := d.metaDeviceCode
 	metaVerifyURL := d.metaVerifyURL
 	loginInFlight := make(map[auth.ServiceType]bool, len(d.loginInFlight))
@@ -88,7 +96,7 @@ func (d *Daemon) State() control.State {
 		switch {
 		case loginInFlight[p.serviceType] || bundledRunning:
 			st.Authenticating = true
-		case p.serviceType == auth.Grok && grokSession != nil:
+		case p.serviceType == auth.Grok && grokState.Authenticating:
 			st.Authenticating = true
 		case p.serviceType == auth.Meta && metaState.Kind == meta.StateAuthenticating:
 			st.Authenticating = true
@@ -211,11 +219,7 @@ func (d *Daemon) State() control.State {
 			VerificationURL: metaVerifyURL,
 			LastError:       d.metaAuth.LastError(),
 		},
-		Grok: control.GrokState{
-			Authenticating:  grokSession != nil,
-			UserCode:        grokUserCode,
-			VerificationURL: grokVerifyURL,
-		},
+		Grok: grokState,
 		Usage: control.UsageState{
 			Visible:    d.usageVisible(),
 			Refreshing: d.usage.IsRefreshing(),
@@ -234,8 +238,13 @@ func (d *Daemon) isProviderEnabled(st auth.ServiceType) bool {
 // usage-tracked provider is enabled or has any connected account.
 func (d *Daemon) usageVisible() bool {
 	for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta} {
-		if prefs.IsProviderEnabled(string(st)) || d.authMgr.HasAccounts(st) {
+		if prefs.IsProviderEnabled(string(st)) {
 			return true
+		}
+		for _, a := range d.authMgr.Accounts(st) {
+			if !a.IsGrokBuild() {
+				return true
+			}
 		}
 	}
 	return false

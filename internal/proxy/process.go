@@ -101,6 +101,13 @@ func (p *Proxy) processRequest(data []byte, conn net.Conn) {
 				sendError(conn, 400, "Grok provider is disabled in DroidProxy settings.")
 				return
 			}
+			if p.servesGrokBuild(fields.model) {
+				if summary := reasoningSummaryLog(modifiedBody, fields); summary != "" {
+					logx.Debugf("REQUEST REASONING: %s", summary)
+				}
+				p.forwardToGrokBuild(rewrittenPath, bodyString, conn)
+				return
+			}
 			grokBody := string(grok.SanitizeRequestBody([]byte(modifiedBody)))
 			if grokBody != modifiedBody {
 				logx.Debugf("SANITIZED GROK: remapped custom tools/calls and dropped unsupported fields before Grok upstream")

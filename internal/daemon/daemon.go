@@ -22,6 +22,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/desktop"
 	"github.com/nikships/droidproxy-omarchy/internal/events"
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/journal"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/meta"
@@ -48,6 +49,7 @@ var proxyFactory = func(d *Daemon) proxyServer {
 	p := proxy.New()
 	p.UsageEndpoint = d.serveUsageEndpoint
 	p.Journal = d.journal
+	p.GrokBuildGateway = d.grokBuild.EnsureRunning
 	return p
 }
 
@@ -74,6 +76,7 @@ type Daemon struct {
 	usage     *usage.Tracker
 	metaStore *meta.CredentialStore
 	metaAuth  *meta.AuthManager
+	grokBuild *grokbuild.Gateway
 	updater   *updater.Updater
 	server    *control.Server
 	journal   *journal.Journal
@@ -89,6 +92,9 @@ type Daemon struct {
 	grokSession    *grok.LoginSession
 	grokUserCode   string
 	grokVerifyURL  string
+	grokGeneration int
+	grokBuildLogin *grokBuildLogin
+	grokLastError  string
 	metaDeviceCode string
 	metaVerifyURL  string
 	// Caches.
@@ -122,6 +128,8 @@ func (d *Daemon) run() error {
 	d.metaStore = meta.Shared()
 	d.authMgr = auth.NewManager()
 	d.authMgr.SetMetaStore(d.metaStore)
+	d.grokBuild = grokBuildFactory()
+	d.authMgr.SetGrokBuildStore(d.grokBuild)
 	d.metaAuth = meta.NewAuthManager(d.metaStore, &http.Client{Timeout: 30 * time.Second})
 	catalog.SetMetaKeyChecker(func() bool { return d.metaStore.HasUsableAPIKey() })
 
@@ -179,6 +187,7 @@ func (d *Daemon) shutdown() {
 	if d.monitor != nil {
 		d.monitor.Stop()
 	}
+	d.closeGrokBuild()
 	// Stop the thinking proxy first to stop accepting new requests, then the
 	// backend.
 	d.proxy.Stop()
@@ -410,6 +419,8 @@ func (d *Daemon) onUpdateAvailable() {
 // (SIGTERM then does the graceful path), otherwise by cancelling the daemon
 // context.
 func (d *Daemon) quit() {
+	// Under systemd, SIGTERM ends the process without running shutdown.
+	d.closeGrokBuild()
 	d.stopServer()
 	time.Sleep(300 * time.Millisecond)
 	if desktop.UnderSystemd() {

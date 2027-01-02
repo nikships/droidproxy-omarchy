@@ -54,6 +54,10 @@ func CopilotDataDir() string { return filepath.Join(DataDir(), "copilot-api") }
 // MetaDataDir holds Meta Muse accounts (~/.droidproxy/meta).
 func MetaDataDir() string { return filepath.Join(DataDir(), "meta") }
 
+// GrokBuildDataDir holds the Grok Build sign-in and its gateway's state
+// (~/.droidproxy/grok-build).
+func GrokBuildDataDir() string { return filepath.Join(DataDir(), "grok-build") }
+
 // ConfigHome is $XDG_CONFIG_HOME (default ~/.config).
 func ConfigHome() string { return xdg("XDG_CONFIG_HOME", ".config") }
 
