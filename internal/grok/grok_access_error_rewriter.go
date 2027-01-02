@@ -10,14 +10,16 @@ import (
 const MissingBetaAccessMessage = "This Grok account does not have Grok 5 Beta access. xAI currently grants grok-5-beta only to accounts in the Grok Build beta (it draws from the weekly SuperGrok pool). Use DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast, or wait until your account is granted the beta."
 
 var accessDeniedStatuses = map[int]struct{}{
-	400: {}, 401: {}, 403: {}, 404: {}, 422: {},
+	400: {}, 403: {}, 404: {}, 422: {},
 }
 
-var accessDeniedNeedles = []string{
-	"not found", "does not exist", "no access", "not available",
-	"unknown model", "model_not_found", "permission", "forbidden",
-	"not authorized", "not entitled", "not enabled",
-	"not allowed", "unsupported model", "invalid model",
+var modelFailureNeedles = []string{
+	"unknown model", "model_not_found", "unsupported model", "invalid model",
+}
+
+var modelEntitlementNeedles = []string{
+	"does not exist", "no access", "not entitled", "not enabled",
+	"not found", "not available",
 }
 
 // RewriteAccessErrorHTTPResponse rewrites a complete HTTP error for
@@ -47,9 +49,9 @@ func RewriteAccessErrorHTTPResponse(raw []byte, model string) []byte {
 	if utf8.Valid(body) {
 		bodyText = string(body)
 	}
-	// 403 on grok-5-beta is treated as missing beta access. Other error
-	// statuses need an access-denial phrase, not just the model id in the
-	// body (a 400 can name grok-5-beta while describing a validation error).
+	// 403 on grok-5-beta is treated as missing beta access. 401 is left
+	// alone (expired token). 400/404/422 need a model-entitlement phrase,
+	// not just the model id in the body.
 	if parsed.statusCode != 403 && !LooksLikeMissingAccess(bodyText) {
 		return raw
 	}
@@ -75,7 +77,16 @@ func ShouldRewriteAccessError(model string) bool {
 // model-access denial rather than a request-shape 400.
 func LooksLikeMissingAccess(body string) bool {
 	lower := strings.ToLower(body)
-	for _, needle := range accessDeniedNeedles {
+	for _, needle := range modelFailureNeedles {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	mentionsModel := strings.Contains(lower, BetaModelID)
+	if !mentionsModel {
+		return false
+	}
+	for _, needle := range modelEntitlementNeedles {
 		if strings.Contains(lower, needle) {
 			return true
 		}

@@ -63,6 +63,29 @@ func TestLeavesValidation400ThatNamesGrok5BetaUnchanged(t *testing.T) {
 	}
 }
 
+func TestLeaves401ExpiredTokenUnchanged(t *testing.T) {
+	raw := httpResponse(401, `{"error":{"message":"Not authorized: access token expired","code":"invalid_token"}}`)
+	if got := RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"); !bytes.Equal(got, raw) {
+		t.Errorf("rewrote 401 expired token: %s", got)
+	}
+}
+
+func TestLeavesNonModel400ContainingNotFoundUnchanged(t *testing.T) {
+	raw := httpResponse(400, `{"error":{"message":"tool_choice function Read not found"}}`)
+	if got := RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"); !bytes.Equal(got, raw) {
+		t.Errorf("rewrote non-model 400 containing not found: %s", got)
+	}
+}
+
+func TestRewrites404ThatSaysTheModelWasNotFound(t *testing.T) {
+	upstream := `{"error":{"message":"The model grok-5-beta was not found"}}`
+	raw := httpResponse(404, upstream)
+	body := httpBody(RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"))
+	if !strings.Contains(body, "does not have Grok 5 Beta access") {
+		t.Errorf("body = %s", body)
+	}
+}
+
 func TestRewrites400WhenBodySaysModelNotFound(t *testing.T) {
 	raw := httpResponse(400, `{"error":{"code":"model_not_found","message":"unknown model"}}`)
 	body := httpBody(RewriteAccessErrorHTTPResponse(raw, "grok-5-beta"))
