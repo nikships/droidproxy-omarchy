@@ -11,8 +11,8 @@ description: |
 
 # Grok Imagine Image 2.0 (via DroidProxy)
 
-Generate and edit images with **`grok-imagine-image-2.0`** using the SuperGrok /
-X Premium+ OAuth session that powers DroidProxy chat. This is the current
+Generate and edit images with **`grok-imagine-image-2.0`** using DroidProxy's
+legacy SuperGrok / X Premium+ OAuth session. This is the current
 Imagine image model (text or image → image). Do not use the older
 `grok-imagine-image` / `grok-imagine-image-quality` ids unless the user
 explicitly asks for them.
@@ -20,8 +20,8 @@ explicitly asks for them.
 Two things you can't guess and that everything else depends on:
 
 - The endpoint is **`http://localhost:8317`**, not `api.x.ai`. DroidProxy
-  TLS-forwards any request whose `model` starts with `grok-` and injects the
-  OAuth bearer.
+  TLS-forwards any request whose `model` starts with `grok-imagine` and
+  injects the OAuth bearer from the legacy sign-in.
 - Auth is **`Authorization: Bearer dummy-not-used`**. The real token comes from
   the proxy. Never ask for or use an `XAI_API_KEY`.
 
@@ -175,7 +175,7 @@ Most errors explain themselves; these three don't:
 | Symptom | Fix |
 |---|---|
 | Connection refused | DroidProxy isn't running — tell the user to launch it |
-| 401, or 401 after a long idle | OAuth session dead — Settings → Connect Grok |
+| 401, or 401 after a long idle | Legacy OAuth session missing or dead — under Grok choose **Use legacy SuperGrok sign-in**, or run `droidproxy login grok --legacy` |
 | 403 permission / quota | Subscription tier gates API OAuth. A BYOK `XAI_API_KEY` is the only fallback |
 
 On a moderation / safety block, stop. Don't retry and don't paraphrase the

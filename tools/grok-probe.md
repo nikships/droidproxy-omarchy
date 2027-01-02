@@ -1,6 +1,8 @@
 # Checking Grok 5 Beta on cli-chat-proxy
 
-DroidProxy sends Grok requests to `cli-chat-proxy.grok.com` with a SuperGrok / X Premium+ OAuth token. The Grok Build app and the Grok Build 2.x CLI sign in separately and use a different service by default (`api2.cursor.sh`). The 2.x CLI uses `cli-chat-proxy` only for the optional "Use your SuperGrok" / "Use your X Premium+" route. So Grok 5 Beta can work in Grok Build while `cli-chat-proxy` answers 404 for the same person.
+> **Note:** To use Grok 5, choose **Sign in with Grok Build** under Grok in DroidProxy, or run `droidproxy login grok`. This page covers only the legacy SuperGrok sign-in. While a Grok Build sign-in is active, Grok 5 requests sent through DroidProxy go to Grok Build, so disable that account first if you want to test the legacy route through DroidProxy.
+
+With the legacy sign-in, DroidProxy sends Grok requests to `cli-chat-proxy.grok.com` with a SuperGrok / X Premium+ OAuth token. The Grok Build app and the Grok Build 2.x CLI sign in separately and use a different service by default (`api2.cursor.sh`). The 2.x CLI uses `cli-chat-proxy` only for the optional "Use your SuperGrok" / "Use your X Premium+" route. So Grok 5 Beta can work in Grok Build while `cli-chat-proxy` answers 404 for the same person.
 
 `grok-5-beta` is the id in both the [API docs](https://docs.grok.com/developers/grok-5-beta) and the [Grok Build docs](https://docs.grok.com/build/agents-window/models/grok-5-beta). The `-build` suffix seen in `grok-4.7-build` is the name in the response; the request id is still `grok-4.7`.
 

@@ -419,9 +419,10 @@ func (d *Daemon) onUpdateAvailable() {
 // (SIGTERM then does the graceful path), otherwise by cancelling the daemon
 // context.
 func (d *Daemon) quit() {
-	// Under systemd, SIGTERM ends the process without running shutdown.
-	d.closeGrokBuild()
 	d.stopServer()
+	// Under systemd, SIGTERM ends the process without running shutdown. Stop
+	// rather than close, in case the daemon outlives a failed unit stop.
+	d.stopGrokBuild(false)
 	time.Sleep(300 * time.Millisecond)
 	if desktop.UnderSystemd() {
 		_ = desktop.Stop()

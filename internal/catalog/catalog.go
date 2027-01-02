@@ -106,13 +106,13 @@ func (d ModelDefinition) SettingsEntry() map[string]any {
 	return entry
 }
 
-// GrokFastModelID is the SuperGrok fast model served only by
-// cli-chat-proxy.grok.com (GrokAuth.fastModelID in the macOS app).
+// GrokFastModelID is the Grok fast model (GrokAuth.fastModelID in the macOS
+// app). The public xAI API doesn't serve it.
 const GrokFastModelID = "grok-4.7-build-fast"
 
 // GrokBetaModelID is Grok 5 Beta (GrokAuth.betaModelID in the macOS app).
-// Public api.x.ai / api.grok.com access is enterprise-gated, and
-// cli-chat-proxy may refuse it even for accounts with the beta in Grok Build.
+// Users sign in with Grok Build to use it. The public API is limited to some
+// enterprise teams, and the legacy route (cli-chat-proxy) may refuse it.
 const GrokBetaModelID = "grok-5-beta"
 
 func grok5Levels() []ThinkingLevel {
@@ -343,9 +343,12 @@ func Definitions() []ModelDefinition {
 			Levels: gpt6Levels(), DefaultLevelValue: "xhigh",
 		},
 
-		// Grok OAuth (SuperGrok / X Premium+) via the Responses API;
-		// ThinkingProxy attaches the bearer. Every chat model goes to
-		// cli-chat-proxy (Grok Build billing); api.x.ai would bill as X API.
+		// Grok via the Responses API. Users sign in with Grok Build to use
+		// Grok 5. That needs Node.js 22.13 or newer, and the Grok Build SDK
+		// is downloaded on first use. With only that sign-in, it serves
+		// every Grok chat model. When a legacy SuperGrok sign-in also
+		// exists, the legacy one still serves Grok 4.7 and Grok 4.7 Fast
+		// through cli-chat-proxy (api.x.ai would bill as X API).
 		// The fast variant is the same model on faster infrastructure (2x
 		// price). Context window from docs.x.ai: grok-4.7=500k.
 		// grok-5-beta: 256k standard / 576k max context, 128k output,

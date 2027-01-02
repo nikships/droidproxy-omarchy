@@ -75,7 +75,10 @@ func startGrokBuildDaemon(t *testing.T) (*control.Client, *Daemon, *fakeGrokBuil
 	t.Cleanup(srv.Close)
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 
-	oldFactory, oldOpen, oldApp := grokBuildFactory, openGrokBuildURL, appOpensSignIn
+	oldFactory, oldOpen, oldApp, oldWait := grokBuildFactory, openGrokBuildURL, appOpensSignIn, grokBuildEarlyWait
+	// Every sign-in here settles quickly; a long limit keeps a busy machine
+	// from turning an expected early answer into a late one.
+	grokBuildEarlyWait = 30 * time.Second
 	grokBuildFactory = func() *grokbuild.Gateway {
 		g := grokbuild.NewGateway("")
 		g.PollInterval = 10 * time.Millisecond
@@ -93,7 +96,9 @@ func startGrokBuildDaemon(t *testing.T) (*control.Client, *Daemon, *fakeGrokBuil
 		return nil
 	}
 	appOpensSignIn = false
-	t.Cleanup(func() { grokBuildFactory, openGrokBuildURL, appOpensSignIn = oldFactory, oldOpen, oldApp })
+	t.Cleanup(func() {
+		grokBuildFactory, openGrokBuildURL, appOpensSignIn, grokBuildEarlyWait = oldFactory, oldOpen, oldApp, oldWait
+	})
 
 	client, d, _ := startUsageDaemon(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,6 +158,13 @@ func TestGrokBuildSignIn(t *testing.T) {
 		t.Fatalf("help = %q", help)
 	}
 
+	// The state changes before the gateway hears of the sign-in, and a POST
+	// arriving later would overwrite the next status.
+	waitFor(t, 5*time.Second, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.status != nil
+	}, "gateway login")
 	f.set(map[string]string{"state": "waiting", "url": grokBuildURL})
 	if res := <-done; !res.OK {
 		t.Fatalf("connect = %+v", res)

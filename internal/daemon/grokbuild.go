@@ -152,13 +152,19 @@ func (d *Daemon) runGrokBuildLogin(ctx context.Context, login *grokBuildLogin) {
 	d.notifyStateChanged()
 }
 
-func (d *Daemon) closeGrokBuild() {
+func (d *Daemon) closeGrokBuild() { d.stopGrokBuild(true) }
+
+func (d *Daemon) stopGrokBuild(final bool) {
 	d.mu.Lock()
 	if d.grokBuildLogin != nil {
 		d.clearGrokLoginLocked()
 	}
 	d.mu.Unlock()
-	if d.grokBuild != nil {
+	switch {
+	case d.grokBuild == nil:
+	case final:
 		d.grokBuild.Close()
+	default:
+		d.grokBuild.Stop()
 	}
 }
