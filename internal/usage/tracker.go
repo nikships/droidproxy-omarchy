@@ -650,7 +650,9 @@ func (t *Tracker) fetchGrokUsage(account auth.Account) AccountUsage {
 		return localFailure(account, "Invalid usage endpoint")
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("X-XAI-Token-Auth", "xai-grok-cli")
+	for _, h := range grok.BuildProxyClientHeaders() {
+		request.Header.Set(h[0], h[1])
+	}
 	request.Header.Set("Accept", "application/json")
 
 	data, status, header, err := doJSON(client, request)

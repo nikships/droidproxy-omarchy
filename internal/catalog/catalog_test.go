@@ -523,13 +523,43 @@ func TestGrok47FastUsesBuildProxyModelID(t *testing.T) {
 	}
 }
 
+func TestGrok5BetaUsesBuildProxyModelID(t *testing.T) {
+	grok := mustEntry(t, "custom:droidproxy:grok-5-beta")
+
+	if grok["model"] != "grok-5-beta" {
+		t.Errorf("model = %v", grok["model"])
+	}
+	if grok["provider"] != "openai" {
+		t.Errorf("provider = %v", grok["provider"])
+	}
+	if grok["baseUrl"] != "http://localhost:8317/v1" {
+		t.Errorf("baseUrl = %v", grok["baseUrl"])
+	}
+	if grok["displayName"] != "DroidProxy: Grok 5 Beta" {
+		t.Errorf("displayName = %v", grok["displayName"])
+	}
+	assertStringSlice(t, grok["supportedReasoningEfforts"], []string{"low", "medium", "high", "max"})
+	if grok["defaultReasoningEffort"] != "high" || grok["reasoningEffort"] != "high" {
+		t.Errorf("efforts = %v / %v", grok["defaultReasoningEffort"], grok["reasoningEffort"])
+	}
+	if grok["maxContextLimit"] != 576000 {
+		t.Errorf("maxContextLimit = %v", grok["maxContextLimit"])
+	}
+	if grok["maxOutputTokens"] != 128000 {
+		t.Errorf("maxOutputTokens = %v", grok["maxOutputTokens"])
+	}
+	if grok["noImageSupport"] != false {
+		t.Errorf("noImageSupport = %v", grok["noImageSupport"])
+	}
+}
+
 func TestGrokProviderModelsAreRegistered(t *testing.T) {
 	grokModels := SettingsModels(func(key string) bool { return key == "grok" })
 	var got []string
 	for _, m := range grokModels {
 		got = append(got, m["id"].(string))
 	}
-	want := []string{"custom:droidproxy:grok-4.7", "custom:droidproxy:grok-4.7-build-fast"}
+	want := []string{"custom:droidproxy:grok-4.7", "custom:droidproxy:grok-4.7-build-fast", "custom:droidproxy:grok-5-beta"}
 	if len(got) != len(want) {
 		t.Fatalf("grok models = %v", got)
 	}
@@ -544,6 +574,10 @@ func TestGrokContextLimitsMatchXAIDocs(t *testing.T) {
 	grok := mustEntry(t, "custom:droidproxy:grok-4.7")
 	if grok["maxContextLimit"] != 500000 {
 		t.Errorf("maxContextLimit = %v", grok["maxContextLimit"])
+	}
+	grok5 := mustEntry(t, "custom:droidproxy:grok-5-beta")
+	if grok5["maxContextLimit"] != 576000 {
+		t.Errorf("grok-5-beta maxContextLimit = %v", grok5["maxContextLimit"])
 	}
 }
 

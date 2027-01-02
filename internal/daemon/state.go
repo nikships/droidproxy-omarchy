@@ -36,7 +36,7 @@ var providerOrder = []providerInfo{
 	{auth.Antigravity, "icon-gemini.png", "#4285F4", control.KindStandard, "Uses your Antigravity subscription for the Antigravity-backed Gemini and Claude models."},
 	{auth.Kimi, "icon-kimi.svg", "#FFFFFF", control.KindStandard, ""},
 	{auth.Junie, "icon-junie.svg", "#48E054", control.KindJunie, "Enter your JetBrains Junie API key to use your JetBrains AI subscription for Junie Opus 5.5 and Sol 6.1."},
-	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Log in with SuperGrok / X Premium+ to use Grok 4.7 and Grok 4.7 Fast (no xAI API key)."},
+	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Log in with SuperGrok / X Premium+ to use Grok 4.7, Grok 4.7 Fast, and Grok 5 Beta (no xAI API key). Grok 5 Beta needs Grok Build beta access on the same account."},
 }
 
 // State assembles the full control API snapshot. It runs on HTTP handler

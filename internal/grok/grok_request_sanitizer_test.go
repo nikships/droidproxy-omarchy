@@ -359,3 +359,44 @@ func TestSanitizePreservesLargeIntegerLiterals(t *testing.T) {
 		t.Errorf("big = %s, want 9007199254740993", got)
 	}
 }
+
+func TestGrok5RemapsDroidXHighEffortToMax(t *testing.T) {
+	request := `{"model":"grok-5-beta","reasoning":{"effort":"xhigh"},"reasoning_effort":"xhigh","input":"hi"}`
+	root := sanitizeTestJSON(t, string(SanitizeRequestBody([]byte(request))))
+	if root["reasoning_effort"] != "max" {
+		t.Errorf("reasoning_effort = %v", root["reasoning_effort"])
+	}
+	reasoning := root["reasoning"].(map[string]any)
+	if reasoning["effort"] != "max" {
+		t.Errorf("reasoning.effort = %v", reasoning["effort"])
+	}
+}
+
+func TestGrok5LeavesNativeEffortUnchanged(t *testing.T) {
+	request := `{"model":"grok-5-beta","reasoning":{"effort":"high"},"input":"hi"}`
+	if got := string(SanitizeRequestBody([]byte(request))); got != request {
+		t.Errorf("got %q, want %q", got, request)
+	}
+}
+
+func TestGrok5MapsMinimalEffortToLow(t *testing.T) {
+	if got := MapGrok5Effort("xhigh"); got != "max" {
+		t.Errorf("xhigh = %s", got)
+	}
+	if got := MapGrok5Effort("minimal"); got != "low" {
+		t.Errorf("minimal = %s", got)
+	}
+	if got := MapGrok5Effort("none"); got != "low" {
+		t.Errorf("none = %s", got)
+	}
+	if got := MapGrok5Effort("high"); got != "high" {
+		t.Errorf("high = %s", got)
+	}
+}
+
+func TestGrok47DoesNotRemapXHighEffort(t *testing.T) {
+	request := `{"model":"grok-4.7","reasoning":{"effort":"xhigh"},"input":"hi"}`
+	if got := string(SanitizeRequestBody([]byte(request))); got != request {
+		t.Errorf("got %q, want %q", got, request)
+	}
+}

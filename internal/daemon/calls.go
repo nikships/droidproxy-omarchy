@@ -569,7 +569,7 @@ func (d *Daemon) startGrokLogin() {
 				}
 				d.authMgr.CheckAuthStatus()
 				d.postMessageEvent(authResultTitle,
-					"✓ Grok OAuth connected as "+who+".\n\nSelect DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast in Droid with `/model`.",
+					"✓ Grok OAuth connected as "+who+".\n\nSelect DroidProxy: Grok 4.7, DroidProxy: Grok 4.7 Fast, or DroidProxy: Grok 5 Beta in Droid with `/model`.",
 					control.LevelInfo)
 			case authErr.Kind == grok.AuthErrCancelled:
 				// The replacement session already cleared the state.

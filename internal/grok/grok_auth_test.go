@@ -287,7 +287,7 @@ func TestAPIHostIsPublicXAI(t *testing.T) {
 }
 
 func TestChatModelsRouteToBuildProxy(t *testing.T) {
-	for _, model := range []string{"grok-4.7", "", "grok-4.7-build-fast"} {
+	for _, model := range []string{"grok-4.7", "", "grok-4.7-build-fast", "grok-5-beta"} {
 		if got := UpstreamHost(model); got != "cli-chat-proxy.grok.com" {
 			t.Errorf("UpstreamHost(%q) = %s", model, got)
 		}
@@ -298,6 +298,12 @@ func TestChatModelsRouteToBuildProxy(t *testing.T) {
 	assertHeaders(t, UpstreamAuthHeaders("grok-4.7-build-fast"),
 		[]string{"X-XAI-Token-Auth", "x-grok-model-override", "x-grok-client-version", "x-grok-client-identifier"},
 		[]string{"xai-grok-cli", "grok-4.7-build-fast", "1.0.40", "grok-shell"})
+	if BetaModelID != "grok-5-beta" {
+		t.Errorf("BetaModelID = %q", BetaModelID)
+	}
+	assertHeaders(t, UpstreamAuthHeaders("grok-5-beta"),
+		[]string{"X-XAI-Token-Auth", "x-grok-model-override", "x-grok-client-version", "x-grok-client-identifier"},
+		[]string{"xai-grok-cli", "grok-5-beta", "1.0.40", "grok-shell"})
 	assertHeaders(t, UpstreamAuthHeaders(""),
 		[]string{"X-XAI-Token-Auth", "x-grok-client-version", "x-grok-client-identifier"},
 		[]string{"xai-grok-cli", "1.0.40", "grok-shell"})
