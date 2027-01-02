@@ -16,6 +16,7 @@ The output includes account email and team ids, so review it before sharing.
 import argparse
 import base64
 import http.client
+import io
 import json
 import os
 import platform
@@ -238,9 +239,10 @@ class Profile:
                 "x-grok-turn-idx": "1",
             })
         headers.update(model_headers)
-        if not no_override:
-            headers.setdefault("x-grok-model-override", model)
+        headers.setdefault("x-grok-model-override", model)
         headers.update(self.extra)
+        if no_override:
+            headers.pop("x-grok-model-override", None)
         return headers
 
 
@@ -421,11 +423,16 @@ def read_stream(resp):
     """Read until the model produces output or fails. Returns (ok, detail)."""
     if "event-stream" not in (resp.getheader("content-type") or ""):
         raw = resp.read(MAX_BODY)
-        obj = parse_json(raw)
-        if isinstance(obj, dict) and obj.get("error"):
-            return False, error_text(raw)
-        served = obj.get("model") if isinstance(obj, dict) else None
-        return True, f"served as {served or '?'}"
+        if re.match(rb"\s*(data|event):", raw):
+            resp = io.BytesIO(raw)
+        else:
+            obj = parse_json(raw)
+            if isinstance(obj, dict) and obj.get("error"):
+                return False, error_text(raw)
+            if (isinstance(obj, dict) and obj.get("status") in (None, "completed", "incomplete")
+                    and isinstance(obj.get("output"), list) and obj["output"]):
+                return True, f"served as {obj.get('model') or '?'}"
+            return False, "unrecognized response: " + error_text(raw)
     served, total = None, 0
     while total < MAX_BODY:
         line = resp.readline(MAX_BODY)
