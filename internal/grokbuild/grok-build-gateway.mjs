@@ -219,7 +219,9 @@ async function startLogin() {
             resolve();
           },
         });
-        if (login !== current || controller.signal.aborted) return;
+        if (login !== current) return;
+        clearTimeout(timer);
+        if (controller.signal.aborted) throw new Error("The Grok Build sign-in was cancelled.");
         let email = str(result.email);
         if (!email) {
           try { email = str((await sdk.Cursor.me({ apiKey: result.apiKey })).userEmail); } catch {}
@@ -794,7 +796,12 @@ class Session {
     this.agent = await this.sdk.Agent.create({ apiKey, name: "DroidProxy", model: selection, tools: hasTools ? ["mcp"] : [], local });
   }
 
+  ensureOpen() {
+    if (this.state === "closed") throw new GatewayError(502, "The Grok Build session was closed. Try again.", "session_closed");
+  }
+
   async send(message, selection) {
+    this.ensureOpen();
     const generation = ++this.generation;
     this.state = "running";
     this.queue = [];
@@ -814,6 +821,10 @@ class Session {
     if (this.tools.size && this.sent) options.local = { customTools: this.customTools() };
     this.sent = true;
     const run = await this.agent.send(message, options);
+    if (this.state === "closed") {
+      try { await run.cancel(); } catch {}
+      this.ensureOpen();
+    }
     this.run = run;
     run.wait().then(
       (result) => { if (generation === this.generation) this.push({ type: "end", result }); },
@@ -913,6 +924,7 @@ class Session {
         }
       }
       if (sink.closed) throw new GatewayError(499, "Client disconnected", "cancelled");
+      this.ensureOpen();
       await new Promise((resolve) => {
         const timer = setTimeout(() => { if (!calls.length) sink.keepalive(); resolve(); }, wait);
         this.wake = () => { clearTimeout(timer); this.wake = null; resolve(); };
@@ -984,7 +996,9 @@ function findContinuation(req, authKey) {
       const canAdd = !added || (s.exposed.has("ToolSearch") && !s.exposed.has(DISPATCHER));
       const alive = s.run?.status !== "error" && s.run?.status !== "cancelled" && ![...s.outstanding.values()].some((c) => c.aborted);
       if (alive && ids.every((c) => results.has(c)) && results.size === ids.length && canAdd && req.tools.size) {
-        return { session: s, results, extra: tail.filter((it) => it.kind !== "result") };
+        const seen = new Set(s.history);
+        const changed = items.slice(0, start).filter((it) => it.kind === "system" && !seen.has(itemKey(it)));
+        return { session: s, results, extra: [...changed, ...tail.filter((it) => it.kind !== "result")] };
       }
       s.dispose();
       return null;
@@ -1285,6 +1299,7 @@ async function handleCompletion(req, res) {
     if (!outcome) {
       const selections = await selectModels(sdk, auth.apiKey, req, tokens);
       for (let i = 0; i < selections.length; i++) {
+        if (sink.closed) throw new GatewayError(499, "Client disconnected", "cancelled");
         session = new Session(sdk, req, authKey);
         try {
           log(`start ${JSON.stringify(selections[i])} tools=${req.tools.size}`);
@@ -1366,7 +1381,9 @@ async function readBody(req) {
 
 async function route(req, res) {
   if (!authorized(req)) return sendJson(res, 401, errorBody(new GatewayError(401, "Unauthorized", "unauthorized")));
-  const pathname = new URL(req.url, "http://127.0.0.1").pathname.replace(/^\/api(?=\/v1\/)/, "").replace(/\/+$/, "");
+  // Matched literally: hosts forward client paths with this token, so a path
+  // like /v1/../control/logout must not resolve to a control route.
+  const pathname = str(req.url).split("?")[0].replace(/^\/api(?=\/v1\/)/, "").replace(/\/+$/, "");
   const method = req.method;
   if (method === "GET" && pathname === "/control/health") return sendJson(res, 200, { ok: true });
   if (method === "POST" && pathname === "/control/login") {
