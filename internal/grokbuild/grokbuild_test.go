@@ -83,23 +83,31 @@ func TestAuthAccountExpires(t *testing.T) {
 
 func TestRouting(t *testing.T) {
 	on, off := &Account{}, &Account{Disabled: true}
+	legacy, gateway := Route{}, Route{Gateway: true}
+	signedOut := Route{Refusal: "Sign in with Grok Build in DroidProxy settings to use Grok 5."}
+	betaOff := Route{Refusal: "Turn on Beta in DroidProxy settings and sign in with Grok Build to use Grok 5."}
 	cases := []struct {
 		model   string
+		beta    bool
 		account *Account
 		legacy  bool
-		want    bool
+		want    Route
 	}{
-		{"grok-5-beta", on, true, true},
-		{"grok-5-beta", nil, true, false},
-		{"grok-5-beta", off, false, false},
-		{"grok-4.7", on, true, false},
-		{"grok-4.7", on, false, true},
-		{"grok-imagine-image-2.0", on, false, false},
-		{"gpt-6-luna", on, false, false},
+		{"grok-5-beta", true, on, true, gateway},
+		{"grok-5", true, on, false, gateway},
+		{"grok-5-beta", true, nil, true, signedOut},
+		{"grok-5-beta", true, off, false, signedOut},
+		{"grok-5-beta", false, on, true, betaOff},
+		{"grok-4.7", true, on, true, legacy},
+		{"grok-4.7", true, on, false, gateway},
+		{"grok-4.7", true, off, false, legacy},
+		{"grok-4.7", false, on, false, legacy},
+		{"grok-imagine-image-2.0", true, on, false, legacy},
+		{"gpt-6-luna", true, on, false, legacy},
 	}
 	for _, c := range cases {
-		if got := Serves(c.model, c.account, func() bool { return c.legacy }); got != c.want {
-			t.Errorf("Serves(%s, %+v, %v) = %v", c.model, c.account, c.legacy, got)
+		if got := RouteFor(c.model, c.beta, c.account, func() bool { return c.legacy }); got != c.want {
+			t.Errorf("RouteFor(%s, %v, %+v, %v) = %+v", c.model, c.beta, c.account, c.legacy, got)
 		}
 	}
 	want := `{"error":{"message":"nope","type":"server_error","code":"grok_build_unavailable"}}`

@@ -16,6 +16,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/control"
 	"github.com/nikships/droidproxy-omarchy/internal/desktop"
 	"github.com/nikships/droidproxy-omarchy/internal/grok"
+	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/paths"
 	"github.com/nikships/droidproxy-omarchy/internal/prefs"
@@ -364,7 +365,11 @@ func (d *Daemon) connectProvider(ctx context.Context, provider, method string) c
 		// The plugin opens the key dialog and calls junie.saveKey.
 		return control.Fail("Junie uses an API key. Enter it in the Add Junie API Key dialog.")
 	case auth.Grok:
-		if method == control.GrokMethodLegacy {
+		beta := prefs.BetaFlag()
+		if method == control.GrokMethodBuild && !beta {
+			return control.Fail(grokbuild.BetaOffMessage)
+		}
+		if method == control.GrokMethodLegacy || !beta {
 			d.startGrokLogin()
 			return control.OK("")
 		}
@@ -568,9 +573,11 @@ func (d *Daemon) startGrokLogin() {
 					who = "grok-user"
 				}
 				d.authMgr.CheckAuthStatus()
-				d.postMessageEvent(authResultTitle,
-					"✓ Grok OAuth connected as "+who+".\n\nSelect DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast in Droid with `/model`. Grok 5 Beta needs Sign in with Grok Build.",
-					control.LevelInfo)
+				message := "✓ Grok OAuth connected as " + who + ".\n\nSelect DroidProxy: Grok 4.7 or DroidProxy: Grok 4.7 Fast in Droid with `/model`."
+				if prefs.BetaFlag() {
+					message += " Grok 5 Beta needs Sign in with Grok Build."
+				}
+				d.postMessageEvent(authResultTitle, message, control.LevelInfo)
 			case authErr.Kind == grok.AuthErrCancelled:
 				// The replacement session already cleared the state.
 			case authErr.Kind == grok.AuthErrReauthRequired:
@@ -779,10 +786,12 @@ func (d *Daemon) setSetting(key string, value json.RawMessage) control.CallResul
 		d.backend.SetSequentialAccountFailover(enabled)
 
 	case "beta":
-		if err := setBoolPref(prefs.KeyBetaFlag, value); err != nil {
+		err := setBoolPref(prefs.KeyBetaFlag, value)
+		// A failed write still changes the value in memory.
+		d.applyBeta()
+		if err != nil {
 			return fail(err)
 		}
-		d.invalidateFactory()
 
 	case "gpt6AstraFastMode":
 		if err := setBoolPref(prefs.KeyGPT6AstraFastMode, value); err != nil {

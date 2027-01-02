@@ -139,6 +139,7 @@ func (d *Daemon) run() error {
 
 	d.usage = usage.NewTracker(paths.DataDir(), time.Now)
 	d.usage.SetOnChange(d.notifyStateChanged)
+	d.usage.SetGrokBuildGateway(d.grokBuild.EnsureRunning)
 
 	d.updater = updater.New(updater.Options{
 		OnStateChanged:    d.notifyStateChanged,

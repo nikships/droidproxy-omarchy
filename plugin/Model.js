@@ -207,24 +207,18 @@ function signIn(state) {
   return null
 }
 
-var grokBuildAccountId = "grok-build"
-
-function isGrokBuildAccount(providerId, account) {
-  return providerId === "grok" && !!account && account.id === grokBuildAccountId
-}
-
-// The Grok card's sign-in controls, or null when the running daemon predates
-// the Grok Build sign-in.
+// The Grok card's sign-in controls, or null when Beta is off or the running
+// daemon predates the Grok Build sign-in.
 function grokSignIn(state) {
   var grok = state && state.grok
-  if (!grok || typeof grok.method !== "string") return null
+  if (setting(state, "beta", false) !== true || !grok || typeof grok.method !== "string") return null
   var provider = providerById(state, "grok")
   if (!provider) return null
   var connected = false
   for (var i = 0; i < provider.accounts.length; i++) {
     var account = provider.accounts[i]
     // An expired sign-in needs the button again.
-    if (isGrokBuildAccount("grok", account) && !account.expired) connected = true
+    if (account.id === "grok-build" && !account.expired) connected = true
   }
   // Sign-in links can be long, and a clipped one would not work.
   var url = String(grok.verificationUrl || "")
@@ -255,8 +249,6 @@ function providerById(state, id) {
 // first and then by provider + email, or -1 when the account has no usage.
 function usageIndexForAccount(usage, providerId, account) {
   if (!account) return -1
-  // Grok Build has no quota; the email fallback would borrow a legacy one.
-  if (isGrokBuildAccount(providerId, account)) return -1
   for (var i = 0; i < usage.length; i++)
     if (usage[i].provider === providerId && usage[i].id === account.id) return i
   for (var j = 0; j < usage.length; j++)

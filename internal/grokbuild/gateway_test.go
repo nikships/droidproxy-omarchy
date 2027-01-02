@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 const helperEnv = "GROKBUILD_TEST_HELPER"
@@ -30,7 +32,17 @@ func TestMain(m *testing.M) {
 		runFakeGateway(mode, os.Args[1], os.Args[3])
 		return
 	}
-	os.Exit(m.Run())
+	config, err := os.MkdirTemp("", "grokbuild-config")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_CONFIG_HOME", config)
+	if err := prefs.Shared().Set(prefs.KeyBetaFlag, true); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(config)
+	os.Exit(code)
 }
 
 type helperReport struct {
@@ -182,6 +194,38 @@ func TestGatewayLifecycle(t *testing.T) {
 	}
 	if _, err := g.EnsureRunning(context.Background()); err == nil {
 		t.Fatal("gateway started after Close")
+	}
+}
+
+func TestBetaOffHidesAccountAndRefusesStart(t *testing.T) {
+	g, starts := helperGateway(t, "ok")
+	if err := os.MkdirAll(g.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeAuth(t, g.Dir, `{"apiKey":"k","email":"a@b.c"}`)
+	setBeta := func(on bool) {
+		if err := prefs.Shared().Set(prefs.KeyBetaFlag, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setBeta(false)
+	t.Cleanup(func() { setBeta(true) })
+
+	if _, ok := g.AuthAccount(); ok {
+		t.Fatal("account shown with Beta off")
+	}
+	_, err := g.EnsureRunning(context.Background())
+	wantFailure(t, err, BetaOffMessage)
+	if starts.Load() != 0 {
+		t.Fatal("gateway started with Beta off")
+	}
+
+	setBeta(true)
+	if a, ok := g.AuthAccount(); !ok || a.Email != "a@b.c" {
+		t.Fatalf("account after Beta on = %+v", a)
+	}
+	if _, err := g.EnsureRunning(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 

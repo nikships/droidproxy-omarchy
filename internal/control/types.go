@@ -167,7 +167,7 @@ type GrokState struct {
 	Authenticating  bool   `json:"authenticating"`
 	UserCode        string `json:"userCode"`
 	VerificationURL string `json:"verificationUrl"`
-	// Method is "grok-build" or "legacy" while signing in, else "".
+	// Method is "grok-build" or "legacy" while signing in with Beta on, else "".
 	Method string `json:"method"`
 	// LastError is why the last Grok Build sign-in failed, until the next one.
 	LastError string `json:"lastError"`

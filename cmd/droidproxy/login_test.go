@@ -40,6 +40,7 @@ type fakeLoginDaemon struct {
 	mu     sync.Mutex
 	srv    *control.Server
 	state  control.GrokState
+	beta   bool
 	calls  []string
 	onCall func(method string) control.CallResult
 }
@@ -47,7 +48,7 @@ type fakeLoginDaemon struct {
 func (f *fakeLoginDaemon) State() control.State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return control.State{Grok: f.state}
+	return control.State{Grok: f.state, Settings: control.Settings{Beta: f.beta}}
 }
 
 func (f *fakeLoginDaemon) set(g control.GrokState) {
@@ -76,7 +77,7 @@ func startLoginDaemon(t *testing.T) (*fakeLoginDaemon, *control.Client, *bytes.B
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "c.sock")
 	t.Setenv("DROIDPROXY_SOCKET", sock)
-	f := &fakeLoginDaemon{}
+	f := &fakeLoginDaemon{beta: true}
 	f.srv = control.NewServer(f)
 	if err := f.srv.Listen(sock); err != nil {
 		t.Fatal(err)
@@ -106,8 +107,23 @@ func TestLoginLegacyFlag(t *testing.T) {
 	}
 }
 
+func TestLoginGrokWithBetaOff(t *testing.T) {
+	f, _, out := startLoginDaemon(t)
+	f.mu.Lock()
+	f.beta = false
+	f.mu.Unlock()
+	if err := cmdLogin([]string{"grok"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if got := strings.Join(f.calls, "|"); got != `provider.connect {"provider":"grok"}` || out.Len() != 0 {
+		t.Fatalf("calls = %s, output = %q", got, out)
+	}
+}
+
 func TestLoginGrokBuild(t *testing.T) {
-	f, client, out := startLoginDaemon(t)
+	f, _, out := startLoginDaemon(t)
 	f.onCall = func(string) control.CallResult {
 		f.set(waitingLogin)
 		go func() {
@@ -118,7 +134,7 @@ func TestLoginGrokBuild(t *testing.T) {
 		}()
 		return control.OK("")
 	}
-	if err := followGrokBuildLogin(context.Background(), client); err != nil {
+	if err := cmdLogin([]string{"grok"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Preparing Grok Build sign-in…", "https://example.test/login", "Grok Build connected as a@b.c."} {

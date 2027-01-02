@@ -26,6 +26,8 @@ type Window struct {
 	// bucket name states it (0 = unstated). It distinguishes plans with a
 	// short (5-hour-class) window from weekly-only plans.
 	LengthSeconds int `json:"-"`
+	// OverageBilled means use past 100% is billed and requests keep working.
+	OverageBilled bool `json:"-"`
 }
 
 // shortWindowMaxSeconds bounds a "short" window: the 5-hour class, with

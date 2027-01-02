@@ -56,7 +56,7 @@ type cacheEntry struct {
 func cacheWindows(windows []Window) []cacheWindow {
 	out := make([]cacheWindow, 0, len(windows))
 	for _, w := range windows {
-		out = append(out, cacheWindow{Title: w.Title, UsedPercent: w.UsedPercent, ResetText: w.ResetText, ResetDate: w.ResetDate, LengthSeconds: w.LengthSeconds})
+		out = append(out, cacheWindow{Title: w.Title, UsedPercent: w.UsedPercent, ResetText: w.ResetText, ResetDate: w.ResetDate, LengthSeconds: w.LengthSeconds, OverageBilled: w.OverageBilled})
 	}
 	return out
 }
@@ -67,6 +67,7 @@ type cacheWindow struct {
 	ResetText     string     `json:"resetText,omitempty"`
 	ResetDate     *time.Time `json:"resetDate,omitempty"`
 	LengthSeconds int        `json:"lengthSeconds,omitempty"`
+	OverageBilled bool       `json:"overageBilled,omitempty"`
 }
 
 type cacheFlight struct {
@@ -294,6 +295,7 @@ func (e *cacheEntry) toUsage(account auth.Account) AccountUsage {
 	for _, w := range e.Windows {
 		win := newWindow(w.Title, w.UsedPercent, w.ResetText, w.ResetDate)
 		win.LengthSeconds = w.LengthSeconds
+		win.OverageBilled = w.OverageBilled
 		usage.Windows = append(usage.Windows, win)
 	}
 	if e.ResetCount > 0 {

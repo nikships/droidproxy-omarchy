@@ -19,6 +19,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/auth"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/paths"
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 //go:embed grok-build-gateway.mjs
@@ -107,9 +108,14 @@ func NewGateway(dir string) *Gateway {
 }
 
 // EnsureRunning returns the running gateway, starting it when needed.
-// Concurrent callers share one start.
+// Concurrent callers share one start. It refuses while Beta is off. The
+// check holds g.mu, so a Stop after Beta is turned off catches every start.
 func (g *Gateway) EnsureRunning(ctx context.Context) (Endpoint, error) {
 	g.mu.Lock()
+	if !prefs.BetaFlag() {
+		g.mu.Unlock()
+		return Endpoint{}, &Failure{BetaOffMessage}
+	}
 	if g.closed {
 		g.mu.Unlock()
 		return Endpoint{}, &Failure{startFailedMessage}
@@ -397,7 +403,7 @@ func (g *Gateway) followLogin(ctx context.Context, endpoint Endpoint, onURL func
 
 // AuthAccount implements auth.GrokBuildStore.
 func (g *Gateway) AuthAccount() (auth.Account, bool) {
-	a := LoadAccount(g.Dir)
+	a := ActiveAccount(g.Dir)
 	if a == nil {
 		return auth.Account{}, false
 	}

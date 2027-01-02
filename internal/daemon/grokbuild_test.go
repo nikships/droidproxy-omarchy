@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +42,9 @@ func (f *fakeGrokBuild) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
+	case "GET /control/usage":
+		fmt.Fprint(w, `{"windows":[{"title":"Weekly","usedPercent":42.5,"resetsAtMs":1800000000000,"lengthSeconds":604800,"overageBilled":false}]}`)
+		return
 	case "POST /control/login":
 		f.status = f.initial
 	case "POST /control/login/cancel":
@@ -116,7 +120,15 @@ func startGrokBuildDaemon(t *testing.T) (*control.Client, *Daemon, *fakeGrokBuil
 		})
 	}()
 	<-ready
+	setBeta(t, client, true)
 	return client, d, f
+}
+
+func setBeta(t *testing.T, client *control.Client, on bool) {
+	t.Helper()
+	if res := callOK(t, client, "settings.set", map[string]any{"key": "beta", "value": on}); !res.OK {
+		t.Fatalf("settings.set beta = %+v", res)
+	}
 }
 
 func grokProvider(st control.State) control.ProviderState {
@@ -181,15 +193,17 @@ func TestGrokBuildSignIn(t *testing.T) {
 
 	writeGrokBuildAuth(t, nil)
 	f.set(map[string]string{"state": "done", "email": "dev@example.test"})
-	waitMessage(t, f, "Grok Build connected as dev@example.test. Select DroidProxy: Grok 5 Beta in Droid with /model.", control.LevelInfo)
+	waitMessage(t, f, "Grok Build connected as dev@example.test. Apply Factory models, then select DroidProxy: Grok 5 Beta in Droid with /model.", control.LevelInfo)
 	st = stateWhen(t, client, 5*time.Second, func(s control.State) bool { return !s.Grok.Authenticating }, "sign-in to end")
 	p := grokProvider(st)
 	want := control.AccountState{ID: "grok-build", DisplayName: "dev@example.test · Grok Build", Email: "dev@example.test"}
 	if p.Authenticating || len(p.Accounts) != 1 || p.Accounts[0] != want || st.Grok != (control.GrokState{}) {
 		t.Fatalf("after sign-in: %+v %+v", p, st.Grok)
 	}
-	if len(st.Usage.Accounts) != 0 {
-		t.Fatalf("usage = %+v", st.Usage.Accounts)
+	st = stateWhen(t, client, 5*time.Second, func(s control.State) bool { return cardLoaded(s, "grok", "grok-build") }, "usage card")
+	card, _ := usageCard(st, "grok", "grok-build")
+	if w := card.Windows[0]; w.Title != "Weekly" || *w.RemainingPercent != 57.5 {
+		t.Fatalf("usage = %+v", card)
 	}
 }
 
@@ -230,7 +244,8 @@ func TestGrokBuildCancelAndErrors(t *testing.T) {
 	}
 }
 
-func TestGrokLegacySignIn(t *testing.T) {
+func stubLegacyGrokLogin(t *testing.T) {
+	t.Helper()
 	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/code" {
 			fmt.Fprint(w, `{"device_code":"dc","user_code":"ABCD-EFGH","verification_uri_complete":"https://example.test/device","interval":5,"expires_in":900}`)
@@ -244,7 +259,10 @@ func TestGrokLegacySignIn(t *testing.T) {
 	grok.DeviceCodeURL, grok.TokenURL = legacy.URL+"/code", legacy.URL+"/token"
 	grok.OpenBrowser = func(string) error { return nil }
 	t.Cleanup(func() { grok.DeviceCodeURL, grok.TokenURL, grok.OpenBrowser = oldCode, oldToken, oldOpen })
+}
 
+func TestGrokLegacySignIn(t *testing.T) {
+	stubLegacyGrokLogin(t)
 	client, _, f := startGrokBuildDaemon(t)
 	if res := callOK(t, client, "provider.connect", map[string]any{"provider": "grok"}); !res.OK {
 		t.Fatalf("connect = %+v", res)
@@ -284,8 +302,10 @@ func TestGrokBuildAccountActions(t *testing.T) {
 		"type": "grok-cli", "email": "dev@example.test", "access": "a", "refresh": "r", "expires": float64(time.Now().Add(time.Hour).UnixMilli()),
 	})
 	d.authMgr.CheckAuthStatus()
-	st = stateWhen(t, client, 10*time.Second, func(s control.State) bool { return cardLoaded(s, "grok", "grok-cli.json") }, "legacy usage card")
-	if a := grokProvider(st).Accounts; len(a) != 2 || a[0].ID != "grok-build" || len(st.Usage.Accounts) != 1 {
+	st = stateWhen(t, client, 10*time.Second, func(s control.State) bool {
+		return cardLoaded(s, "grok", "grok-cli.json") && cardLoaded(s, "grok", "grok-build")
+	}, "both usage cards")
+	if a := grokProvider(st).Accounts; len(a) != 2 || a[0].ID != "grok-build" || len(st.Usage.Accounts) != 2 {
 		t.Fatalf("accounts = %+v usage = %+v", a, st.Usage.Accounts)
 	}
 
@@ -340,4 +360,109 @@ func TestShutdownClosesGrokBuild(t *testing.T) {
 		_, err := d.grokBuild.EnsureRunning(context.Background())
 		return err != nil
 	}, "gateway to close")
+}
+
+func offersGrok5(st control.State) bool {
+	for _, m := range grokProvider(st).Models {
+		if m.Slug == "grok-5-beta" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBetaGatesGrokBuild(t *testing.T) {
+	stubLegacyGrokLogin(t)
+	client, d, f := startGrokBuildDaemon(t)
+	connect := map[string]any{"provider": "grok"}
+	writeGrokBuildAuth(t, nil)
+	d.authMgr.CheckAuthStatus()
+	if res := callOK(t, client, "factory.apply", nil); !res.OK {
+		t.Fatalf("factory.apply = %+v", res)
+	}
+	st := stateWhen(t, client, 5*time.Second, func(s control.State) bool { return cardLoaded(s, "grok", "grok-build") }, "usage card")
+	if !offersGrok5(st) || !st.Factory.ModelsInstalled {
+		t.Fatalf("with Beta on: %+v %+v", grokProvider(st), st.Factory)
+	}
+	if status, body, _ := d.serveUsageEndpoint("/droidproxy/usage?provider=grok&account=grok-build"); status != 200 || !strings.Contains(string(body), `"remaining_percent": 57.5`) {
+		t.Fatalf("usage endpoint = %d %s", status, body)
+	}
+	if res := callOK(t, client, "provider.connect", connect); !res.OK {
+		t.Fatalf("connect = %+v", res)
+	}
+
+	setBeta(t, client, false)
+	st, _ = client.State()
+	p := grokProvider(st)
+	if st.Grok != (control.GrokState{}) || p.Authenticating || len(p.Accounts) != 0 || len(st.Usage.Accounts) != 0 {
+		t.Fatalf("after Beta off: %+v %+v %+v", st.Grok, p, st.Usage)
+	}
+	if p.Help != "Log in with SuperGrok / X Premium+ to use Grok 4.7 and Grok 4.7 Fast (no xAI API key)." {
+		t.Fatalf("help = %q", p.Help)
+	}
+	if offersGrok5(st) || st.Factory.ModelsInstalled {
+		t.Fatalf("models after Beta off: %+v %+v", p.Models, st.Factory)
+	}
+	waitFor(t, 5*time.Second, func() bool { c, _, _ := f.snapshot(); return c == 1 }, "sign-in to cancel")
+	if grokbuild.LoadAccount(paths.GrokBuildDataDir()) == nil {
+		t.Fatal("turning Beta off deleted the sign-in")
+	}
+	if status, _, _ := d.serveUsageEndpoint("/droidproxy/usage?provider=grok"); status != 404 {
+		t.Fatalf("usage endpoint with Beta off = %d", status)
+	}
+	if res := callOK(t, client, "account.remove", map[string]any{"provider": "grok", "accountId": "grok-build"}); res.OK {
+		t.Fatal("removed the hidden account")
+	}
+	if res := callOK(t, client, "provider.connect", map[string]any{"provider": "grok", "method": "grok-build"}); res.OK || res.Error != grokbuild.BetaOffMessage {
+		t.Fatalf("explicit Grok Build connect = %+v", res)
+	}
+
+	if res := callOK(t, client, "provider.connect", connect); !res.OK {
+		t.Fatalf("connect with Beta off = %+v", res)
+	}
+	st = stateWhen(t, client, 5*time.Second, func(s control.State) bool { return s.Grok.UserCode != "" }, "legacy code")
+	if st.Grok != (control.GrokState{Authenticating: true, UserCode: "ABCD-EFGH", VerificationURL: "https://example.test/device"}) {
+		t.Fatalf("legacy state = %+v", st.Grok)
+	}
+	callOK(t, client, "provider.cancelAuth", connect)
+
+	setBeta(t, client, true)
+	st, _ = client.State()
+	if a := grokProvider(st).Accounts; len(a) != 1 || a[0].ID != "grok-build" || !offersGrok5(st) || !st.Factory.ModelsInstalled {
+		t.Fatalf("after Beta on: %+v %+v", grokProvider(st), st.Factory)
+	}
+	stateWhen(t, client, 5*time.Second, func(s control.State) bool { return cardLoaded(s, "grok", "grok-build") }, "usage card to return")
+}
+
+func TestBetaOffStopsGrokBuildGateway(t *testing.T) {
+	// Stands in for Node: reports a port and waits to be stopped.
+	node := filepath.Join(t.TempDir(), "node")
+	script := `#!/bin/sh
+printf '{"port":1,"pid":%s}' $$ > "$3/gateway.json"
+exec sleep 60
+`
+	if err := os.WriteFile(node, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := grokBuildFactory
+	grokBuildFactory = func() *grokbuild.Gateway {
+		g := grokbuild.NewGateway("")
+		g.FindNode = func() (string, bool) { return node, true }
+		return g
+	}
+	t.Cleanup(func() { grokBuildFactory = old })
+	client, d, _ := startUsageDaemon(t)
+
+	setBeta(t, client, true)
+	if _, err := d.grokBuild.EnsureRunning(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	info := filepath.Join(paths.GrokBuildDataDir(), "gateway.json")
+	if _, err := os.Stat(info); err != nil {
+		t.Fatal(err)
+	}
+	setBeta(t, client, false)
+	if _, err := os.Stat(info); !os.IsNotExist(err) {
+		t.Fatalf("gateway still running after Beta off: %v", err)
+	}
 }

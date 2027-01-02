@@ -36,8 +36,10 @@ var providerOrder = []providerInfo{
 	{auth.Antigravity, "icon-gemini.png", "#4285F4", control.KindStandard, "Uses your Antigravity subscription for the Antigravity-backed Gemini and Claude models."},
 	{auth.Kimi, "icon-kimi.svg", "#FFFFFF", control.KindStandard, ""},
 	{auth.Junie, "icon-junie.svg", "#48E054", control.KindJunie, "Enter your JetBrains Junie API key to use your JetBrains AI subscription for Junie Opus 5.5 and Sol 6.1."},
-	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Sign in with Grok Build to use Grok 5 Beta, Grok 4.7, and Grok 4.7 Fast with your Grok subscription."},
+	{auth.Grok, "icon-grok.svg", "#FFFFFF", control.KindGrok, "Log in with SuperGrok / X Premium+ to use Grok 4.7 and Grok 4.7 Fast (no xAI API key)."},
 }
+
+const grokBuildHelp = "Sign in with Grok Build to use Grok 5 Beta, Grok 4.7, and Grok 4.7 Fast with your Grok subscription."
 
 // State assembles the full control API snapshot. It runs on HTTP handler
 // goroutines, so every slow fact it needs is cached.
@@ -52,6 +54,8 @@ func (d *Daemon) State() control.State {
 		dashHost = "127.0.0.1"
 	}
 
+	beta := prefs.BetaFlag()
+
 	d.mu.Lock()
 	starting := d.starting
 	lastError := d.lastError
@@ -65,6 +69,9 @@ func (d *Daemon) State() control.State {
 		grokState.Authenticating, grokState.Method = true, control.GrokMethodBuild
 	case d.grokSession != nil || d.loginInFlight[auth.Grok]:
 		grokState.Authenticating, grokState.Method = true, control.GrokMethodLegacy
+	}
+	if !beta {
+		grokState.Method, grokState.LastError = "", ""
 	}
 	metaDeviceCode := d.metaDeviceCode
 	metaVerifyURL := d.metaVerifyURL
@@ -88,6 +95,9 @@ func (d *Daemon) State() control.State {
 			Enabled:       prefs.IsProviderEnabled(string(p.serviceType)),
 			PrimerApplies: d.primerApplies(p.serviceType),
 			Help:          p.help,
+		}
+		if p.serviceType == auth.Grok && beta {
+			st.Help = grokBuildHelp
 		}
 		bundledRunning := false
 		if command, ok := bundledLoginCommands()[p.serviceType]; ok && d.backend != nil {
@@ -185,7 +195,7 @@ func (d *Daemon) State() control.State {
 			AllowRemote:               prefs.AllowRemote(),
 			SecretKey:                 prefs.SecretKey(),
 			BindAddress:               prefs.BindAddress(),
-			Beta:                      prefs.BetaFlag(),
+			Beta:                      beta,
 			VerboseLogging:            prefs.VerboseLogging(),
 			SequentialAccountFailover: prefs.SequentialAccountFailover(),
 			GPT6AstraFastMode:         prefs.GPT6AstraFastMode(),
@@ -238,13 +248,8 @@ func (d *Daemon) isProviderEnabled(st auth.ServiceType) bool {
 // usage-tracked provider is enabled or has any connected account.
 func (d *Daemon) usageVisible() bool {
 	for _, st := range []auth.ServiceType{auth.Codex, auth.Claude, auth.Grok, auth.Meta} {
-		if prefs.IsProviderEnabled(string(st)) {
+		if prefs.IsProviderEnabled(string(st)) || d.authMgr.HasAccounts(st) {
 			return true
-		}
-		for _, a := range d.authMgr.Accounts(st) {
-			if !a.IsGrokBuild() {
-				return true
-			}
 		}
 	}
 	return false

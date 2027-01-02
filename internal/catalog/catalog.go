@@ -356,14 +356,20 @@ func Definitions() []ModelDefinition {
 			BaseURL: "http://localhost:8317/v1", Kind: KindGrok,
 			Levels: codexLevels(), DefaultLevelValue: "xhigh",
 		},
-		{
+	}
+
+	// Grok 5 Beta is served only through the Grok Build sign-in, which needs
+	// the Beta switch. 256k standard / 576k max context, 128k output,
+	// text+image input (docs.grok.com).
+	if prefs.BetaFlag() {
+		list = append(list, ModelDefinition{
 			BaseModel: grokbuild.Grok5ModelID, IDSlug: grokbuild.Grok5ModelID, DisplayName: "Grok 5 Beta",
 			MaxOutputTokens: 128000, MaxContextLimit: 576_000, Provider: "openai", ProviderKey: "grok",
 			BaseURL: "http://localhost:8317/v1", Kind: KindGrok,
 			// xAI's native default is medium; high is the coding analog of
 			// Grok 4.7's xhigh without jumping to max.
 			Levels: grok5Levels(), DefaultLevelValue: "high",
-		},
+		})
 	}
 
 	// Muse Wonder models are only exposed with an enabled, usable key, matching

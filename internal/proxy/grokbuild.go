@@ -14,6 +14,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
 	"github.com/nikships/droidproxy-omarchy/internal/paths"
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 // grokBuildRelays tracks in-flight Grok Build requests. They have no fixed
@@ -47,47 +48,23 @@ func (r *grokBuildRelays) context() context.Context {
 	return r.ctx
 }
 
-func (p *Proxy) servesGrokBuild(model string) bool {
-	if p.GrokBuildGateway == nil {
-		return false
+func (p *Proxy) grokBuildRoute(model string) grokbuild.Route {
+	var account *grokbuild.Account
+	if p.GrokBuildGateway != nil {
+		account = grokbuild.ActiveAccount(paths.GrokBuildDataDir())
 	}
-	return grokbuild.Serves(model, grokbuild.LoadAccount(paths.GrokBuildDataDir()), func() bool {
+	return grokbuild.RouteFor(model, prefs.BetaFlag(), account, func() bool {
 		_, _, ok := grok.LoadActiveCredentials()
 		return ok
 	})
 }
 
-// safeGrokBuildPath keeps forwarded requests under /v1. The proxy attaches
-// the gateway token, and Node resolves dot segments, so /v1/../control/logout
-// would otherwise reach the gateway's control routes.
-func safeGrokBuildPath(target string) bool {
-	path, query, _ := strings.Cut(target, "?")
-	for i := 0; i < len(query); i++ {
-		if query[i] <= ' ' || query[i] == 0x7f {
-			return false
-		}
-	}
-	for i := 0; i < len(path); i++ {
-		c := path[i]
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("/-_.~:", c) >= 0
-		if !ok {
-			return false
-		}
-	}
-	for _, segment := range strings.Split(path, "/") {
-		if segment == "." || segment == ".." {
-			return false
-		}
-	}
-	return path == "/v1" || strings.HasPrefix(path, "/v1/")
-}
-
 // forwardToGrokBuild sends the body as received to the Grok Build gateway and
 // streams its answer back.
 func (p *Proxy) forwardToGrokBuild(path, body string, client net.Conn) {
-	upstreamPath := grok.NormalizeUpstreamPath(path)
-	if !safeGrokBuildPath(upstreamPath) {
-		sendError(client, 400, "Invalid request path")
+	upstreamPath, ok := grokbuild.InferencePath(grok.NormalizeUpstreamPath(path))
+	if !ok {
+		sendJSON(client, 404, grokbuild.ErrorBody("The Grok Build connection does not support this endpoint.", "invalid_request_error", "not_found"))
 		return
 	}
 	_ = client.SetDeadline(time.Time{})

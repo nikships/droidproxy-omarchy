@@ -75,7 +75,9 @@ func followGrokBuildLogin(ctx context.Context, client *control.Client) error {
 
 	fmt.Fprintln(stdout, "Preparing Grok Build sign-in…")
 	params := map[string]any{"provider": "grok"}
-	res, err := client.Call(context.Background(), "provider.connect", params)
+	// Naming the method keeps a Beta switch turned off meanwhile from
+	// starting the legacy flow.
+	res, err := client.Call(context.Background(), "provider.connect", map[string]any{"provider": "grok", "method": control.GrokMethodBuild})
 	if err != nil {
 		return offlineOrErr(err)
 	}
@@ -104,10 +106,6 @@ func followGrokBuildLogin(ctx context.Context, client *control.Client) error {
 			// The success message can arrive just after the state change.
 			ended = time.After(time.Second)
 		}
-		return nil
-	}
-	if st.Grok.Authenticating && st.Grok.Method == "" {
-		// A daemon from before this sign-in existed is still running.
 		return nil
 	}
 	if err := observe(st.Grok); err != nil {

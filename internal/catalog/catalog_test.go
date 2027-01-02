@@ -523,7 +523,42 @@ func TestGrok47FastUsesBuildProxyModelID(t *testing.T) {
 	}
 }
 
-func TestGrok5BetaUsesBuildProxyModelID(t *testing.T) {
+func setBeta(t *testing.T, on bool) {
+	t.Helper()
+	if err := prefs.Shared().Set(prefs.KeyBetaFlag, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGrok5BetaNeedsBetaAndIsPrunedWhenOff(t *testing.T) {
+	isolateHome(t)
+	const id = "custom:droidproxy:grok-5-beta"
+	apply := func() bool {
+		t.Helper()
+		if _, err := ApplyFactoryCustomModels(nil); err != nil {
+			t.Fatal(err)
+		}
+		return InstalledFactoryModelIDs()[id]
+	}
+	if settingsEntry(t, id) != nil || apply() {
+		t.Fatal("grok-5-beta offered with Beta off")
+	}
+	setBeta(t, true)
+	if CheckFactoryModelsInstalled(nil) || !apply() {
+		t.Fatal("grok-5-beta missing with Beta on")
+	}
+	setBeta(t, false)
+	if CheckFactoryModelsInstalled(nil) {
+		t.Fatal("stale grok-5-beta entry counted as up to date")
+	}
+	if apply() || !InstalledFactoryModelIDs()["custom:droidproxy:grok-4.7"] {
+		t.Fatal("Apply with Beta off did not prune only grok-5-beta")
+	}
+}
+
+func TestGrok5BetaEntry(t *testing.T) {
+	isolateHome(t)
+	setBeta(t, true)
 	grok := mustEntry(t, "custom:droidproxy:grok-5-beta")
 
 	if grok["model"] != "grok-5-beta" {
@@ -554,6 +589,8 @@ func TestGrok5BetaUsesBuildProxyModelID(t *testing.T) {
 }
 
 func TestGrokProviderModelsAreRegistered(t *testing.T) {
+	isolateHome(t)
+	setBeta(t, true)
 	grokModels := SettingsModels(func(key string) bool { return key == "grok" })
 	var got []string
 	for _, m := range grokModels {
@@ -574,10 +611,6 @@ func TestGrokContextLimitsMatchXAIDocs(t *testing.T) {
 	grok := mustEntry(t, "custom:droidproxy:grok-4.7")
 	if grok["maxContextLimit"] != 500000 {
 		t.Errorf("maxContextLimit = %v", grok["maxContextLimit"])
-	}
-	grok5 := mustEntry(t, "custom:droidproxy:grok-5-beta")
-	if grok5["maxContextLimit"] != 576000 {
-		t.Errorf("grok-5-beta maxContextLimit = %v", grok5["maxContextLimit"])
 	}
 }
 

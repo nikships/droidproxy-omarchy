@@ -50,8 +50,8 @@ type Proxy struct {
 	DialTLS func(network, address string, cfg *tls.Config) (net.Conn, error)
 	// GrokAccessToken resolves a Grok OAuth bearer. Defaults to grok.AccessToken.
 	GrokAccessToken func() (string, error)
-	// GrokBuildGateway starts or returns the Grok Build gateway. Nil keeps
-	// every Grok request on the legacy route.
+	// GrokBuildGateway starts or returns the Grok Build gateway. Nil acts as
+	// having no Grok Build sign-in.
 	GrokBuildGateway func(context.Context) (grokbuild.Endpoint, error)
 	// MetaAPIKey returns the first usable Muse Model API key.
 	MetaAPIKey func() (string, bool)

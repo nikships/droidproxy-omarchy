@@ -52,9 +52,17 @@ func writeGrokBuildAuth(t *testing.T, extra string) {
 	writeFile(t, grokbuild.AuthPath(paths.GrokBuildDataDir()), `{"version":1,"apiKey":"k","email":"a@b.c","expiresAtMs":null`+extra+`}`)
 }
 
+func setBeta(t *testing.T, on bool) {
+	t.Helper()
+	if err := prefs.Shared().Set(prefs.KeyBetaFlag, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func startGrokBuildRig(t *testing.T, handler http.HandlerFunc) *grokBuildRig {
 	t.Helper()
 	isolateHome(t)
+	setBeta(t, true)
 	rig := &grokBuildRig{}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -138,29 +146,44 @@ func TestGrokBuildForwardsOriginalBody(t *testing.T) {
 	}
 }
 
+func grokBuildRequired(message string) string {
+	return `{"error":{"message":"` + message + `","type":"invalid_request_error","code":"grok_build_required"}}`
+}
+
+var (
+	signedOutBody = grokBuildRequired("Sign in with Grok Build in DroidProxy settings to use Grok 5.")
+	betaOffBody   = grokBuildRequired("Turn on Beta in DroidProxy settings and sign in with Grok Build to use Grok 5.")
+)
+
+func (r *grokBuildRig) check(t *testing.T, model, want string) {
+	t.Helper()
+	wantStatus := 200
+	if strings.Contains(want, "grok_build_required") {
+		wantStatus = 400
+	}
+	if status, got := r.post(t, "/v1/responses", `{"model":"`+model+`"}`); status != wantStatus || got != want {
+		t.Fatalf("%s -> %d %q, want %d %q", model, status, got, wantStatus, want)
+	}
+}
+
 func TestGrokBuildRouting(t *testing.T) {
 	rig := startGrokBuildRig(t, nil)
 	rig.start(t)
-	check := func(model, want string) {
-		t.Helper()
-		if _, got := rig.post(t, "/v1/responses", `{"model":"`+model+`"}`); got != want {
-			t.Fatalf("%s -> %q, want %q", model, got, want)
-		}
-	}
-	check("grok-5-beta", "from-legacy")
+	rig.check(t, "grok-5-beta", signedOutBody)
+	rig.check(t, "grok-4.7", "from-legacy")
 
 	writeGrokBuildAuth(t, "")
-	check("grok-5-beta", "from-gateway")
-	check("grok-4.7", "from-gateway")
-	check("grok-imagine-image-2.0", "from-legacy")
+	rig.check(t, "grok-5-beta", "from-gateway")
+	rig.check(t, "grok-4.7", "from-gateway")
+	rig.check(t, "grok-imagine-image-2.0", "from-legacy")
 
 	writeFile(t, filepath.Join(paths.AuthDir(), "grok-cli.json"),
 		fmt.Sprintf(`{"type":"grok-cli","access":"a","refresh":"r","expires":%d}`, time.Now().Add(time.Hour).UnixMilli()))
-	check("grok-5-beta", "from-gateway")
-	check("grok-4.7", "from-legacy")
+	rig.check(t, "grok-5-beta", "from-gateway")
+	rig.check(t, "grok-4.7", "from-legacy")
 
 	writeGrokBuildAuth(t, `,"disabled":true`)
-	check("grok-5-beta", "from-legacy")
+	rig.check(t, "grok-5-beta", signedOutBody)
 
 	writeGrokBuildAuth(t, "")
 	if err := prefs.SetProviderEnabled("grok", false); err != nil {
@@ -169,6 +192,32 @@ func TestGrokBuildRouting(t *testing.T) {
 	if status, _ := rig.post(t, "/v1/responses", `{"model":"grok-5-beta"}`); status != 400 {
 		t.Fatalf("disabled provider status = %d", status)
 	}
+}
+
+func TestGrokBuildRoutingFollowsBeta(t *testing.T) {
+	rig := startGrokBuildRig(t, nil)
+	setBeta(t, false)
+	writeGrokBuildAuth(t, "")
+	rig.start(t)
+
+	rig.check(t, "grok-5-beta", betaOffBody)
+	rig.check(t, "grok-5", betaOffBody)
+	rig.check(t, "grok-4.7", "from-legacy")
+	if seen := rig.requests(); len(seen) != 0 {
+		t.Fatalf("gateway reached with Beta off: %v", seen)
+	}
+
+	setBeta(t, true)
+	rig.check(t, "grok-5-beta", "from-gateway")
+	rig.check(t, "grok-4.7", "from-gateway")
+}
+
+func TestGrok5WithoutGatewayIsRefused(t *testing.T) {
+	rig := startGrokBuildRig(t, nil)
+	rig.proxy.GrokBuildGateway = nil
+	writeGrokBuildAuth(t, "")
+	rig.start(t)
+	rig.check(t, "grok-5-beta", signedOutBody)
 }
 
 func TestGrokBuildUnavailable(t *testing.T) {
@@ -185,15 +234,32 @@ func TestGrokBuildUnavailable(t *testing.T) {
 	}
 }
 
-func TestGrokBuildRejectsControlPaths(t *testing.T) {
-	for _, path := range []string{"/v1/../control/logout", "/v1/%2e%2e/control/logout", `/v1/..\control/logout`, "/v1/.\t./control", "/v1/x?a\nb", "/control/logout"} {
-		if safeGrokBuildPath(path) {
-			t.Errorf("accepted %q", path)
+func TestGrokBuildForwardsOnlyInferencePaths(t *testing.T) {
+	rig := startGrokBuildRig(t, nil)
+	writeGrokBuildAuth(t, "")
+	rig.start(t)
+	body := `{"model":"grok-5-beta"}`
+
+	for _, path := range []string{"/v1/responses/compact", "/v1/models", "/v1/embeddings", "/control/logout", "/v1/../control/logout", "/v1/%2e%2e/control/logout", "/v1/responses/../../control/logout"} {
+		if status, got := rig.post(t, path, body); status != 404 {
+			t.Errorf("%s -> %d %s, want 404", path, status, got)
 		}
 	}
-	for _, path := range []string{"/v1/responses", "/v1/chat/completions/", "/v1/responses?beta=true"} {
-		if !safeGrokBuildPath(path) {
-			t.Errorf("rejected %q", path)
+	if seen := rig.requests(); len(seen) != 0 {
+		t.Fatalf("forwarded %v", seen)
+	}
+
+	for path, want := range map[string]string{
+		"/v1/responses?beta=true":  "/v1/responses",
+		"/v1/chat/completions?x=1": "/v1/chat/completions",
+		"/api/v1/chat/completions": "/v1/chat/completions",
+	} {
+		if status, got := rig.post(t, path, body); status != 200 {
+			t.Fatalf("%s -> %d %s", path, status, got)
+		}
+		seen := rig.requests()
+		if got := seen[len(seen)-1].path; got != want {
+			t.Errorf("%s forwarded as %s", path, got)
 		}
 	}
 }

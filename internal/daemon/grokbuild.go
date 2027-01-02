@@ -11,6 +11,7 @@ import (
 	"github.com/nikships/droidproxy-omarchy/internal/desktop"
 	"github.com/nikships/droidproxy-omarchy/internal/grokbuild"
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 var (
@@ -56,7 +57,7 @@ func grokBuildConnectedMessage(email string) string {
 	if email != "" {
 		who = " as " + email
 	}
-	return "Grok Build connected" + who + ". Select DroidProxy: Grok 5 Beta in Droid with /model."
+	return "Grok Build connected" + who + ". Apply Factory models, then select DroidProxy: Grok 5 Beta in Droid with /model."
 }
 
 func (d *Daemon) startGrokBuildLogin(ctx context.Context) control.CallResult {
@@ -64,6 +65,11 @@ func (d *Daemon) startGrokBuildLogin(ctx context.Context) control.CallResult {
 	login := &grokBuildLogin{cancel: cancel, settled: make(chan struct{}), awaited: true}
 
 	d.mu.Lock()
+	if !prefs.BetaFlag() {
+		d.mu.Unlock()
+		cancel()
+		return control.Fail(grokbuild.BetaOffMessage)
+	}
 	d.clearGrokLoginLocked()
 	d.grokBuildLogin = login
 	d.grokLastError = ""
@@ -165,4 +171,16 @@ func (d *Daemon) stopGrokBuild(final bool) {
 	default:
 		d.grokBuild.Stop()
 	}
+}
+
+// applyBeta shows or hides the Grok Build sign-in after the Beta switch
+// changes. The rescan also refreshes usage, Factory status, and state.
+func (d *Daemon) applyBeta() {
+	if !prefs.BetaFlag() {
+		d.stopGrokBuild(false)
+		d.mu.Lock()
+		d.grokLastError = ""
+		d.mu.Unlock()
+	}
+	d.authMgr.CheckAuthStatus()
 }

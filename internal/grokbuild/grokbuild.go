@@ -1,7 +1,8 @@
 // Package grokbuild is the Grok Build sign-in, which reaches Grok 5 through
 // the official Grok Build SDK. The SDK runs in a local Node gateway
 // (grok-build-gateway.mjs) that owns the sign-in and writes
-// ~/.droidproxy/grok-build/auth.json.
+// ~/.droidproxy/grok-build/auth.json. The sign-in and the gateway exist only
+// while the Beta switch is on.
 package grokbuild
 
 import (
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nikships/droidproxy-omarchy/internal/logx"
+	"github.com/nikships/droidproxy-omarchy/internal/prefs"
 )
 
 const (
@@ -22,6 +24,8 @@ const (
 	ScriptName   = "grok-build-gateway.mjs"
 
 	MissingNodeMessage = "Grok Build sign-in needs Node.js 22.13 or newer. Install Node.js and try again."
+	BetaOffMessage     = "Turn on Beta in DroidProxy settings and sign in with Grok Build to use Grok 5."
+	signedOutMessage   = "Sign in with Grok Build in DroidProxy settings to use Grok 5."
 
 	startFailedMessage = "The Grok Build connection didn't start. See ~/.droidproxy/grok-build/gateway.log."
 	unexpectedMessage  = "The Grok Build connection gave an unexpected answer."
@@ -88,6 +92,15 @@ func LoadAccount(dir string) *Account {
 	return a
 }
 
+// ActiveAccount is LoadAccount while the Beta switch is on. Turning Beta off
+// hides the sign-in and keeps its file.
+func ActiveAccount(dir string) *Account {
+	if !prefs.BetaFlag() {
+		return nil
+	}
+	return LoadAccount(dir)
+}
+
 // SetDisabled writes the disabled flag and keeps every other field.
 func SetDisabled(dir string, disabled bool) bool {
 	obj := readAuth(dir)
@@ -141,25 +154,55 @@ func writePrivate(path string, data []byte) error {
 	return err
 }
 
-// Serves reports whether a request for model goes to the gateway. Grok 5
-// always takes this route. Other Grok chat models keep the legacy route while
-// a legacy sign-in exists. Grok Imagine stays on api.x.ai.
-func Serves(model string, account *Account, hasLegacy func() bool) bool {
-	if !strings.HasPrefix(model, "grok-") || strings.HasPrefix(model, "grok-imagine") || account == nil || account.Disabled {
-		return false
-	}
-	return strings.HasPrefix(model, "grok-5") || !hasLegacy()
+// Route says where a Grok request goes. The zero value is the legacy route.
+type Route struct {
+	Gateway bool
+	// Refusal is the reason a Grok 5 request can't be served.
+	Refusal string
 }
 
-// UnavailableBody is the error answered when the gateway can't start.
-func UnavailableBody(message string) []byte {
+// RouteFor picks the route for model. Grok 5 only exists on the gateway.
+// Other Grok chat models keep the legacy route while a legacy sign-in
+// exists. Grok Imagine stays on api.x.ai.
+func RouteFor(model string, beta bool, account *Account, hasLegacy func() bool) Route {
+	if !strings.HasPrefix(model, "grok-") || strings.HasPrefix(model, "grok-imagine") {
+		return Route{}
+	}
+	connected := beta && account != nil && !account.Disabled
+	if strings.HasPrefix(model, "grok-5") {
+		switch {
+		case connected:
+			return Route{Gateway: true}
+		case beta:
+			return Route{Refusal: signedOutMessage}
+		}
+		return Route{Refusal: BetaOffMessage}
+	}
+	return Route{Gateway: connected && !hasLegacy()}
+}
+
+// InferencePath returns the gateway path for a normalized client path,
+// without its query. Requests carry the gateway token, so only the two
+// inference paths pass and a client can't reach the control routes.
+func InferencePath(normalized string) (string, bool) {
+	path, _, _ := strings.Cut(normalized, "?")
+	return path, path == "/v1/responses" || path == "/v1/chat/completions"
+}
+
+// ErrorBody is the OpenAI-shaped error the gateway also answers with.
+func ErrorBody(message, kind, code string) []byte {
 	type detail struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 		Code    string `json:"code"`
 	}
-	body, _ := json.Marshal(map[string]detail{"error": {message, "server_error", "grok_build_unavailable"}})
+	body, _ := json.Marshal(map[string]detail{"error": {message, kind, code}})
 	return body
+}
+
+// UnavailableBody is the error answered when the gateway can't start.
+func UnavailableBody(message string) []byte {
+	return ErrorBody(message, "server_error", "grok_build_unavailable")
 }
 
 // Endpoint is a running gateway.
